@@ -1,0 +1,22 @@
+[package]
+name = "jiffshot-doc"
+description = "Jiffshot documents: annotation objects, rendering, history, effects and file formats"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ab_glyph.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny-skia.workspace = true
+zip.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+fontdb = "0.23"
+
+# The browser build: `SystemTime` is unavailable there.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+js-sys = "0.3"

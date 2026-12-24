@@ -1,0 +1,1627 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to stamp and verify on built binaries; defaults to Cargo.toml
+        type: string
+        default: ''
+      signing_environment:
+        description: GitHub environment for signing; empty produces unsigned CI artifacts
+        type: string
+        default: ''
+      require_macos_notarization:
+        description: Require macOS signing and notarization credentials before building
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.rid }}
+    environment:
+      name: ${{ inputs.signing_environment || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    # win-arm64 is cross-built on x64 (Visual Studio's ARM64 tools are on the
+    # image), so it is built but not run.
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            target: x86_64-pc-windows-msvc
+            test: true
+          - rid: win-arm64
+            target: aarch64-pc-windows-msvc
+            test: false
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        shell: pwsh
+        run: |
+          # rust-toolchain.toml selects the channel; rustup installs it here.
+          rustup show
+          rustup target add ${{ matrix.target }}
+          cargo --version
+          rustc --version
+
+      - name: Cache Cargo and the Rustolonia host
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/AppData/Local/rustolonia/host
+            target
+          key: ${{ matrix.rid }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ${{ matrix.rid }}-
+
+      - uses: ./.github/actions/use-rustolonia
+        with:
+          rid: ${{ matrix.rid }}
+
+      - name: Build
+        env:
+          JIFFSHOT_VERSION: ${{ inputs.version }}
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+        run: cargo build --release --locked -p jiffshot -p jiffshot-cli --features jiffshot/static-host --target ${{ matrix.target }}
+
+      - name: Build Windows static host
+        timeout-minutes: 20
+        env:
+          JIFFSHOT_VERSION: ${{ inputs.version }}
+          JIFFSHOT_UIACCESS: ${{ github.event_name != 'pull_request' && inputs.signing_environment != '' && '1' || '0' }}
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+        run: cargo build --release --locked -p jiffshot --features static-host --target ${{ matrix.target }} --target-dir target/static-host
+
+      - name: Test
+        if: matrix.test
+        env:
+          JIFFSHOT_VERSION: ${{ inputs.version }}
+        run: cargo test --release --locked --workspace --target ${{ matrix.target }}
+
+      - name: Test Windows startup harness
+        if: matrix.test
+        shell: pwsh
+        run: .\app\tests\windows_startup_e2e_tests.ps1
+
+      - name: Test Windows library navigation
+        if: matrix.test
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $env:JIFFSHOT_UITEST = Join-Path $env:RUNNER_TEMP 'jiffshot-library-navigation'
+          $env:JIFFSHOT_LIBRARY = Join-Path $env:JIFFSHOT_UITEST 'library'
+          $env:APPDATA = $env:JIFFSHOT_CONFIG_DIR = Join-Path $env:JIFFSHOT_UITEST 'config'
+          $env:LOCALAPPDATA = $env:JIFFSHOT_LOCAL_DIR = Join-Path $env:JIFFSHOT_UITEST 'local'
+          New-Item -ItemType Directory -Path $env:JIFFSHOT_LIBRARY,$env:APPDATA,$env:LOCALAPPDATA | Out-Null
+          $env:JIFFSHOT_UITEST_LIBRARY_NAVIGATION = '1'
+          $stderr = Join-Path $env:JIFFSHOT_UITEST 'stderr.txt'
+          $app = Start-Process "target\${{ matrix.target }}\release\jiffshot.exe" '--window' -Wait -PassThru -RedirectStandardError $stderr
+          if ($app.ExitCode -ne 0) { Get-Content $stderr; exit $app.ExitCode }
+          $log = Get-Content (Join-Path $env:JIFFSHOT_UITEST 'ui-log.txt')
+          if ($log -notcontains 'One click opened the capture, arrows compared adjacent captures, empty space cleared picks, and Ctrl/Shift clicks selected without opening.') {
+            throw "Library navigation test did not finish: $log"
+          }
+
+      - name: Agent CLI artifact workflow
+        if: matrix.test
+        shell: pwsh
+        run: |
+          $env:JIFFSHOT_CLI_E2E = Join-Path (Get-Location) 'target\${{ matrix.target }}\release\jiffshot-cli.exe'
+          cargo test --release --locked -p jiffshot-workflow --target ${{ matrix.target }} cli_edits_artifacts_over_real_ipc_without_desktop_input -- --ignored --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --release --locked -p jiffshot-workflow --target ${{ matrix.target }} cli_guide_finish_retries_after_output_failure_without_desktop_input -- --ignored --test-threads=1
+
+      - name: Test Windows Grab Text
+        if: matrix.test
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          cargo test --release --locked -p jiffshot-workflow --target ${{ matrix.target }} text_capture_recognizes_only_the_selected_area -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\app\tests\windows_grab_text_e2e.ps1 -Binary "target\${{ matrix.target }}\release\jiffshot.exe" -AllowDesktopInput
+
+      - name: Test Windows static host
+        if: matrix.test
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'jiffshot-static-host'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $binary = Join-Path $root 'jiffshot.exe'
+          Copy-Item "target\${{ matrix.target }}\release\jiffshot.exe" -Destination $binary
+          & .\app\tests\windows_grab_text_e2e.ps1 -Binary $binary -AllowDesktopInput
+
+      - name: Package
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "target/${{ matrix.target }}/release"
+          $dir = "jiffshot-${{ matrix.rid }}"
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item "$out/jiffshot.exe", "$out/jiffshot-cli.exe", "app/README-portable.txt" -Destination $dir
+          $cargoToml = Get-Content -LiteralPath Cargo.toml -Raw
+          if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^\s*version\s*=\s*"(?<v>[0-9]+\.[0-9]+\.[0-9]+)"') {
+            throw 'Could not read [workspace.package] version from Cargo.toml'
+          }
+          $workspaceVersion = $Matches['v']
+          $expectedVersion = if ([string]::IsNullOrWhiteSpace($env:EXPECTED_VERSION)) {
+            $workspaceVersion
+          } elseif ($env:EXPECTED_VERSION -ne $workspaceVersion) {
+            throw "Input version '$env:EXPECTED_VERSION' does not match Cargo.toml '$workspaceVersion'"
+          } else {
+            $env:EXPECTED_VERSION
+          }
+          $expectedFileVersion = "$expectedVersion.0"
+          $exeInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path "$dir/jiffshot.exe"))
+          if ($exeInfo.CompanyName -ne 'Devolutions Inc.') {
+            throw "jiffshot.exe CompanyName '$($exeInfo.CompanyName)' does not match 'Devolutions Inc.'"
+          }
+          if ($exeInfo.ProductName -ne 'Devolutions Jiffshot') {
+            throw "jiffshot.exe ProductName '$($exeInfo.ProductName)' does not match 'Devolutions Jiffshot'"
+          }
+          if ([string]::IsNullOrWhiteSpace($exeInfo.FileDescription)) {
+            throw 'jiffshot.exe is missing FileDescription'
+          }
+          if ($exeInfo.OriginalFilename -ne 'jiffshot.exe') {
+            throw "jiffshot.exe OriginalFilename '$($exeInfo.OriginalFilename)' does not match 'jiffshot.exe'"
+          }
+          if ($exeInfo.FileVersion -ne $expectedFileVersion) {
+            throw "jiffshot.exe FileVersion '$($exeInfo.FileVersion)' does not match '$expectedFileVersion'"
+          }
+          if ($exeInfo.ProductVersion -ne $expectedVersion) {
+            throw "jiffshot.exe ProductVersion '$($exeInfo.ProductVersion)' does not match '$expectedVersion'"
+          }
+          Write-Host "Version OK: jiffshot.exe FileVersion=$($exeInfo.FileVersion) ProductVersion=$($exeInfo.ProductVersion)"
+          Get-ChildItem $dir | Format-Table Name, Length
+          $packagedDir = "jiffshot-${{ matrix.rid }}-packaged"
+          New-Item -ItemType Directory -Path $packagedDir | Out-Null
+          Copy-Item "target/static-host/${{ matrix.target }}/release/jiffshot.exe", "$out/jiffshot-cli.exe" -Destination $packagedDir
+          Get-ChildItem $packagedDir | Format-Table Name, Length
+          # Symbols for the exact binaries above (release profile: line tables), kept out of the
+          # portable folder so packages stay unchanged. Signing does not affect PDB matching.
+          $symbols = "jiffshot-${{ matrix.rid }}-symbols"
+          New-Item -ItemType Directory -Path $symbols | Out-Null
+          foreach ($pdb in @("target/static-host/${{ matrix.target }}/release/jiffshot.pdb", "$out/jiffshot_cli.pdb")) {
+            if (-not (Test-Path -LiteralPath $pdb -PathType Leaf)) { throw "Missing release symbols: $pdb" }
+            Copy-Item -LiteralPath $pdb -Destination $symbols
+          }
+          Get-ChildItem $symbols | Format-Table Name, Length
+
+      - name: Sign portable binaries
+        if: github.event_name != 'pull_request' && inputs.signing_environment != ''
+        uses: ./.github/actions/sign
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          TRUSTED_SIGNING_ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.TRUSTED_SIGNING_ACCOUNT_NAME }}
+          TRUSTED_SIGNING_PROFILE_NAME: ${{ secrets.TRUSTED_SIGNING_PROFILE_NAME }}
+          TRUSTED_SIGNING_TIMESTAMP_SERVER: ${{ vars.TRUSTED_SIGNING_TIMESTAMP_SERVER || 'http://timestamp.acs.microsoft.com/' }}
+        with:
+          install_test_signing_root: ${{ inputs.signing_environment == 'publish-test' }}
+          files: |
+            jiffshot-${{ matrix.rid }}\jiffshot.exe
+            jiffshot-${{ matrix.rid }}\jiffshot-cli.exe
+            jiffshot-${{ matrix.rid }}-packaged\jiffshot.exe
+            jiffshot-${{ matrix.rid }}-packaged\jiffshot-cli.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-${{ matrix.rid }}
+          path: jiffshot-${{ matrix.rid }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-${{ matrix.rid }}-packaged
+          path: jiffshot-${{ matrix.rid }}-packaged
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-${{ matrix.rid }}-symbols
+          path: jiffshot-${{ matrix.rid }}-symbols
+          if-no-files-found: error
+
+  web:
+    name: web
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        run: |
+          rustup show
+          rustup target add wasm32-unknown-unknown
+          rustup component add clippy
+
+      - name: Cache Cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin/wasm-bindgen
+            target
+          key: ubuntu2404-web-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ubuntu2404-web-
+
+      - name: Test the browser editor
+        run: cargo test --locked -p jiffshot-web
+
+      - name: Lint the browser editor
+        run: cargo clippy --locked --no-deps -p jiffshot-web --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Install wasm-bindgen
+        run: |
+          # The CLI must match the wasm-bindgen crate in Cargo.lock.
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $version" ]; then
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
+
+      - name: Build the browser editor
+        run: pwsh -NoLogo -NoProfile -File crates/jiffshot-web/build.ps1
+
+      - name: Upload the browser editor
+        uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-web
+          path: crates/jiffshot-web/www
+          if-no-files-found: error
+
+  linux:
+    name: linux-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    env:
+      CARGO_TERM_COLOR: always
+      JIFFSHOT_VERSION: ${{ inputs.version }}
+      JIFFSHOT_TEST_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Assert native runner architecture
+        run: test "$(uname -m)" = "${{ matrix.machine }}"
+
+      - name: Install Linux build and media dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            gcc \
+            libtesseract5 \
+            tesseract-ocr-eng \
+            pkg-config \
+            libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools \
+            gstreamer1.0-pipewire \
+            gstreamer1.0-pulseaudio \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-ugly \
+            gstreamer1.0-libav \
+            dpkg-dev \
+            desktop-file-utils \
+            xvfb \
+            xauth \
+            x11-utils \
+            xclip \
+            libxtst6 \
+            libgtk-3-0t64 \
+            dbus
+
+      - name: Set up PowerShell and Pester
+        uses: ./.github/actions/setup-pwsh
+
+      - name: Set up Rust
+        run: |
+          rustup show
+          rustup component add clippy
+          cargo --version
+          rustc --version
+
+      - name: Cache Cargo and the Rustolonia host
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/rustolonia/host
+            target
+          key: ubuntu2404-linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ubuntu2404-linux-${{ matrix.arch }}-
+
+      - uses: ./.github/actions/use-rustolonia
+        with:
+          rid: linux-${{ matrix.arch }}
+
+      - name: Test
+        run: cargo test --release --locked --workspace
+
+      - name: Test Linux recording input tracking
+        run: pwsh -NoLogo -NoProfile -File app/tests/linux_input_activity_e2e.ps1
+
+      - name: Test Linux video CLI
+        run: pwsh -NoLogo -NoProfile -File app/tests/linux_video_cli_e2e.ps1
+
+      - name: Lint Linux app
+        run: cargo clippy --locked --no-deps -p jiffshot --all-targets -- -D warnings
+
+      - name: Build Linux app
+        env:
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+        run: cargo build --release --locked -p jiffshot -p jiffshot-cli --features jiffshot/static-host
+
+      - name: Test Linux editor selection
+        env:
+          JIFFSHOT_GUI_TRACE: ${{ runner.temp }}/gui-trace/selection
+        run: |
+          mkdir -p "$JIFFSHOT_GUI_TRACE"
+          dbus-run-session -- pwsh -NoProfile -File app/tests/linux_selection_e2e.ps1 \
+            -Binary target/release/jiffshot -RuntimeDir target/release
+
+      - name: Test Linux tray lifecycle
+        timeout-minutes: 10
+        run: |
+          dbus-run-session -- pwsh -NoProfile -File app/tests/linux_tray_e2e.ps1 \
+            -Binary target/release/jiffshot -RuntimeDir target/release
+
+      - name: Test Linux static host
+        timeout-minutes: 20
+        shell: bash
+        env:
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+          JIFFSHOT_GUI_TRACE: ${{ runner.temp }}/gui-trace/static-host
+        run: |
+          set -euo pipefail
+          mkdir -p "$JIFFSHOT_GUI_TRACE"
+          cargo build --release --locked -p jiffshot --features static-host --target-dir target/static-host
+          root="$RUNNER_TEMP/jiffshot-static-host"
+          mkdir -p "$root"
+          cp target/static-host/release/jiffshot "$root/jiffshot"
+          ldd "$root/jiffshot" | tee "$root/dependencies.txt"
+          if grep -Ei 'rustolonia_host|AvaloniaNative|SkiaSharp|HarfBuzzSharp|liblept|libleptonica|libtesseract|not found' "$root/dependencies.txt"; then
+            echo 'The static executable has a missing, distro-specific OCR, or project companion dependency.' >&2
+            exit 1
+          fi
+          if ! grep -Fq 'libfontconfig.so.1' "$root/dependencies.txt"; then
+            echo 'The static executable must link system libfontconfig.so.1 dynamically.' >&2
+            exit 1
+          fi
+          syms=$(readelf --syms --wide "$root/jiffshot")
+          if printf '%s\n' "$syms" | awk '$7 != "UND" && ($8 == "IA__FcConfigParseAndLoad" || $8 == "FcConfigParseAndLoadFromMemoryInternal") { found = 1 } END { exit !found }'; then
+            echo 'The static executable must not statically bundle libfontconfig.' >&2
+            exit 1
+          fi
+          dynsyms=$(readelf --dyn-syms --wide "$root/jiffshot")
+          if printf '%s\n' "$dynsyms" | awk '$7 != "UND" && $8 ~ /^FT_/ { found = 1 } END { exit !found }'; then
+            echo 'The static executable must not export Skia FreeType symbols into .dynsym.' >&2
+            exit 1
+          fi
+          dbus-run-session -- pwsh -NoLogo -NoProfile -File app/tests/linux_selection_e2e.ps1 \
+            -Binary "$root/jiffshot" -RuntimeDir "$root" -WithoutOcr
+
+      - name: Upload Linux GUI test screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-linux-${{ matrix.arch }}-gui-trace
+          path: ${{ runner.temp }}/gui-trace
+          if-no-files-found: ignore
+
+      - name: Package Ubuntu tar.gz and DEB
+        run: pwsh -NoProfile -File package/linux/build.ps1 -Arch "${{ matrix.arch }}" -Format tar.gz,deb -StaticHost
+
+      - name: Test Linux package builder and contents
+        env:
+          JIFFSHOT_TEST_FORMATS: tar.gz,deb
+          JIFFSHOT_TEST_STATIC_HOST: '1'
+        run: pwsh -NoProfile -File package/linux/run-tests.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-linux-${{ matrix.arch }}
+          path: package/out/linux/*
+          if-no-files-found: error
+
+  linux-rpm:
+    name: linux-${{ matrix.arch }} Fedora RPM
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    container: fedora:43
+    env:
+      CARGO_TERM_COLOR: always
+      JIFFSHOT_VERSION: ${{ inputs.version }}
+      JIFFSHOT_TEST_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Assert native Fedora container architecture
+        run: test "$(uname -m)" = "${{ matrix.machine }}"
+
+      - name: Install native Fedora build and packaging dependencies
+        run: |
+          dnf install --setopt=install_weak_deps=False -y \
+            git tar gzip curl ca-certificates gcc-c++ dnf5-plugins \
+            pkgconf-pkg-config \
+            gstreamer1-devel gstreamer1-plugins-base-devel \
+            libicu binutils rpm-build cpio desktop-file-utils
+          # Enable this before installing libav/FFmpeg, which can require OpenH264.
+          dnf config-manager setopt fedora-cisco-openh264.enabled=1
+          dnf install --setopt=install_weak_deps=False -y \
+            gstreamer1-plugins-base gstreamer1-plugins-good \
+            gstreamer1-plugins-bad-free gstreamer1-plugin-libav ffmpeg-free \
+            pipewire-gstreamer tesseract tesseract-langpack-eng \
+            fontconfig dejavu-sans-fonts
+
+      - name: Enable Fedora 43 RPM Fusion media codecs
+        run: |
+          test "$(rpm -E %fedora)" = 43
+          dnf install --setopt=install_weak_deps=False -y \
+            https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-43.noarch.rpm
+          # Follow RPM Fusion's supported full-codec swap, not Fedora's limited build.
+          dnf swap --setopt=install_weak_deps=False -y ffmpeg-free ffmpeg --allowerasing
+          dnf install --setopt=install_weak_deps=False -y \
+            gstreamer1-plugins-ugly gstreamer1-plugins-bad-freeworld
+
+      - name: Verify Fedora media and OCR dependency providers
+        run: |
+          # Fedora 43 supplies fdkaacenc; the shared app selector keeps voaacenc
+          # first on Ubuntu. Require the real Fedora provider, never an encoder alias.
+          # Workspace media tests also encode, parse and decode the selected AAC.
+          for element in jpegenc pngenc mp4mux x264enc h264parse aacparse \
+            fdkaacenc avdec_h264 avdec_aac pipewiresrc pulsesrc audiomixer; do
+            gst-inspect-1.0 --exists "$element"
+          done
+          languages=$(tesseract --list-langs)
+          printf '%s\n' "$languages" | grep -Fx eng
+          family=$(fc-match -f '%{family}\n' 'DejaVu Sans')
+          printf '%s\n' "$family" | grep -Fx 'DejaVu Sans'
+
+      - uses: actions/checkout@v7
+
+      - name: Set up PowerShell and Pester
+        uses: ./.github/actions/setup-pwsh
+
+      - name: Set up Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" show
+
+      - name: Cache Cargo and the Rustolonia host
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/rustolonia/host
+            target
+          key: fedora43-linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: fedora43-linux-${{ matrix.arch }}-
+
+      - uses: ./.github/actions/use-rustolonia
+        with:
+          rid: linux-${{ matrix.arch }}
+
+      - name: Test against native Fedora runtime libraries
+        run: cargo test --release --locked --workspace
+
+      - name: Build against Fedora runtime libraries
+        env:
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+        run: cargo build --release --locked -p jiffshot -p jiffshot-cli --features jiffshot/static-host
+
+      - name: Package native Fedora RPM
+        run: pwsh -NoProfile -File package/linux/build.ps1 -Arch "${{ matrix.arch }}" -Format rpm -OutputDir package/out/linux-rpm -StaticHost
+
+      - name: Test RPM builder and contents
+        env:
+          JIFFSHOT_TEST_FORMATS: rpm
+          JIFFSHOT_PACKAGE_DIR: package/out/linux-rpm
+          JIFFSHOT_TEST_STATIC_HOST: '1'
+        run: pwsh -NoProfile -File package/linux/run-tests.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-linux-${{ matrix.arch }}-rpm
+          path: package/out/linux-rpm/*
+          if-no-files-found: error
+
+  linux-package-install:
+    name: Install Linux packages (${{ matrix.arch }}, ${{ matrix.format }})
+    needs: [linux, linux-rpm]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - format: deb
+            arch: x64
+            runner: ubuntu-24.04
+            machine: x86_64
+            package_arch: amd64
+            image: ubuntu:24.04
+            artifact: jiffshot-linux-x64
+          - format: rpm
+            arch: x64
+            runner: ubuntu-24.04
+            machine: x86_64
+            package_arch: x86_64
+            image: fedora:43
+            artifact: jiffshot-linux-x64-rpm
+          - format: deb
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+            package_arch: arm64
+            image: ubuntu:24.04
+            artifact: jiffshot-linux-arm64
+          - format: rpm
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+            package_arch: aarch64
+            image: fedora:43
+            artifact: jiffshot-linux-arm64-rpm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+          path: package/out/install
+
+      - name: Download PowerShell for the clean install container
+        uses: ./.github/actions/setup-pwsh
+        with:
+          install-dir: ${{ runner.temp }}/powershell
+          force: 'true'
+          link: 'false'
+          pester: 'false'
+
+      - name: Clean install, desktop registration, and uninstall
+        run: |
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          docker run --rm --volume "$PWD:/work:ro" \
+            --volume "$RUNNER_TEMP/powershell:/opt/microsoft/powershell/7:ro" "${{ matrix.image }}" \
+            bash -ceu '
+              test "$(uname -m)" = "$2"
+              cd /work/package/out/install
+              sha256sum --check "SHA256SUMS-linux-$4.txt"
+              if [ "$1" = deb ]; then
+                if [ "$3" = amd64 ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+                  sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g" \
+                    /etc/apt/sources.list.d/ubuntu.sources
+                fi
+                apt-get -o Acquire::Retries=3 update -qq
+                apt-get -o Acquire::Retries=3 install --no-install-recommends -y \
+                  /work/package/out/install/*.deb libicu74
+                test "$(dpkg-query -W -f=\${Architecture} jiffshot)" = "$3"
+              else
+                dnf install --setopt=install_weak_deps=False -y \
+                  /work/package/out/install/*.rpm libicu
+                test "$(rpm -q --queryformat "%{ARCH}" jiffshot)" = "$3"
+              fi
+              ln -s /opt/microsoft/powershell/7/pwsh /usr/local/bin/pwsh
+              pwsh -NoProfile -File /work/package/linux/validate-installed.ps1 -Arch "$4" -StaticHost
+              jiffshot --version
+              jiffshot-cli --help | grep -F "AVAILABLE ON LINUX"
+              if jiffshot --ocr /work/docs/images/editor.png > /tmp/ocr-missing.txt 2>&1; then
+                echo "Expected OCR to fail cleanly before optional OCR packages are installed." >&2
+                cat /tmp/ocr-missing.txt >&2
+                exit 1
+              fi
+              grep -F "could not load Tesseract OCR library" /tmp/ocr-missing.txt
+              if [ "$1" = deb ]; then
+                apt-get -o Acquire::Retries=3 install --no-install-recommends -y libtesseract5 tesseract-ocr-eng
+              else
+                dnf install --setopt=install_weak_deps=False -y tesseract tesseract-langpack-eng
+              fi
+              ocr_output=$(jiffshot --ocr /work/docs/images/editor.png)
+              printf "%s\n" "$ocr_output" | grep -qi capture
+              grep -F "application/x-jiffshot=" /usr/share/applications/mimeinfo.cache
+              grep -F "application/x-jiffshot" /usr/share/mime/globs2
+              mkdir -p /root/.config/Jiffshot
+              touch /root/.config/Jiffshot/package-removal-sentinel
+              if [ "$1" = deb ]; then
+                apt-get remove -y jiffshot
+              else
+                rpm -V jiffshot
+                dnf remove -y jiffshot
+              fi
+              test ! -e /usr/bin/jiffshot
+              test ! -e /usr/bin/jiffshot-cli
+              test ! -e /usr/share/applications/com.devolutions.Jiffshot.desktop
+              test -e /root/.config/Jiffshot/package-removal-sentinel
+            ' -- "${{ matrix.format }}" "${{ matrix.machine }}" "${{ matrix.package_arch }}" "${{ matrix.arch }}"
+
+  linux-arch-package:
+    name: Verify Arch Linux package (x64)
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    env:
+      JIFFSHOT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jiffshot-linux-x64
+          path: package/out/arch-input
+
+      - name: Download PowerShell for Arch PKGBUILD verification
+        uses: ./.github/actions/setup-pwsh
+        with:
+          install-dir: ${{ runner.temp }}/powershell
+          force: 'true'
+          link: 'false'
+          pester: 'false'
+
+      - name: Render Arch PKGBUILD from release tarball
+        run: |
+          tarball=$(ls package/out/arch-input/Devolutions.Jiffshot-linux-x64-*.tar.gz)
+          "$RUNNER_TEMP/powershell/pwsh" -NoProfile -File package/linux/render-pkgbuild.ps1 \
+            -OutputPath package/out/arch-input/PKGBUILD \
+            -TarballX64 "$tarball"
+
+      - name: Build, install, run OCR, and uninstall on Arch Linux
+        run: |
+          test "$(uname -m)" = "x86_64"
+          docker run --rm --volume "$PWD:/work:ro" \
+            --volume "$RUNNER_TEMP/powershell:/opt/microsoft/powershell/7:ro" archlinux:latest \
+            bash -ceu '
+              test "$(uname -m)" = "x86_64"
+              pacman -Syu --noconfirm --needed base-devel binutils desktop-file-utils
+              useradd -m builder
+              mkdir -p /home/builder/pkg
+              cp /work/package/out/arch-input/PKGBUILD \
+                /work/package/out/arch-input/Devolutions.Jiffshot-linux-x64-*.tar.gz \
+                /home/builder/pkg/
+              chown -R builder:builder /home/builder/pkg
+              mapfile -t deps < <(bash -ceu "source /home/builder/pkg/PKGBUILD; printf \"%s\n\" \"\${depends[@]}\"")
+              pacman -S --noconfirm --needed "${deps[@]}"
+              su - builder -c "cd /home/builder/pkg && makepkg --noconfirm"
+              pacman -U --noconfirm /home/builder/pkg/jiffshot-bin-*.pkg.tar.zst
+              ldd /usr/lib/jiffshot/jiffshot | tee /tmp/arch-ldd.txt
+              if grep -Ei "liblept|libleptonica|libtesseract|not found" /tmp/arch-ldd.txt; then
+                echo "Arch installed binary has missing or hard-coded OCR shared libraries." >&2
+                exit 1
+              fi
+              if ! grep -Fq "libfontconfig.so.1" /tmp/arch-ldd.txt; then
+                echo "Arch installed binary must link system libfontconfig.so.1 dynamically." >&2
+                exit 1
+              fi
+              ln -s /opt/microsoft/powershell/7/pwsh /usr/local/bin/pwsh
+              pwsh -NoProfile -File /work/package/linux/validate-installed.ps1 -Arch x64 -StaticHost
+              jiffshot --version
+              jiffshot-cli --help | grep -F "AVAILABLE ON LINUX"
+              if jiffshot --ocr /work/docs/images/editor.png > /tmp/ocr-missing.txt 2>&1; then
+                echo "Expected OCR to fail cleanly before optional OCR packages are installed." >&2
+                cat /tmp/ocr-missing.txt >&2
+                exit 1
+              fi
+              grep -F "could not load Tesseract OCR library" /tmp/ocr-missing.txt
+              pacman -S --noconfirm --needed tesseract tesseract-data-eng
+              ocr_output=$(jiffshot --ocr /work/docs/images/editor.png)
+              printf "%s\n" "$ocr_output" | grep -qi capture
+              for element in jpegenc pngenc mp4mux x264enc h264parse aacparse \
+                avdec_h264 avdec_aac pipewiresrc pulsesrc audiomixer; do
+                gst-inspect-1.0 --exists "$element"
+              done
+              if ! gst-inspect-1.0 --exists voaacenc && ! gst-inspect-1.0 --exists fdkaacenc; then
+                echo "Neither voaacenc nor fdkaacenc is available on Arch Linux." >&2
+                exit 1
+              fi
+              desktop-file-validate /usr/share/applications/com.devolutions.Jiffshot.desktop
+              grep -F "application/x-jiffshot=" /usr/share/applications/mimeinfo.cache
+              grep -F "application/x-jiffshot" /usr/share/mime/globs2
+              test -f /usr/share/licenses/jiffshot-bin/LICENSE-MIT
+              test -f /usr/share/licenses/jiffshot-bin/LICENSE-APACHE
+              mkdir -p /root/.config/Jiffshot
+              touch /root/.config/Jiffshot/package-removal-sentinel
+              pacman -R --noconfirm jiffshot-bin
+              test ! -e /usr/bin/jiffshot
+              test ! -e /usr/bin/jiffshot-cli
+              test ! -e /usr/share/applications/com.devolutions.Jiffshot.desktop
+              test -e /root/.config/Jiffshot/package-removal-sentinel
+            '
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: macos-15
+    environment:
+      name: ${{ inputs.signing_environment || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+            rid: osx-arm64
+          - arch: x86_64
+            target: x86_64-apple-darwin
+            rid: osx-x64
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      JIFFSHOT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select macOS signing
+        id: signing
+        if: github.event_name != 'pull_request' && inputs.signing_environment != ''
+        shell: pwsh
+        env:
+          REQUIRE_MACOS_NOTARIZATION: ${{ inputs.require_macos_notarization }}
+          APPLE_APP_DEV_ID_APP_CERTIFICATE: ${{ secrets.APPLE_APP_DEV_ID_APP_CERTIFICATE }}
+          APPLE_APP_DEV_ID_APP_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_APP_DEV_ID_APP_CERTIFICATE_PASSWORD }}
+          APPLE_BOT_PASSWORD: ${{ secrets.APPLE_BOT_PASSWORD }}
+          DEVOLUTIONSBOT_TOKEN: ${{ secrets.DEVOLUTIONSBOT_TOKEN }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: pwsh -NoLogo -NoProfile -File package/macos/select-signing.ps1
+
+      - name: Set up Rust
+        run: |
+          rustup show
+          rustup target add ${{ matrix.target }}
+
+      - name: Cache Cargo and the Rustolonia host
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/Library/Caches/rustolonia/host
+            target
+          key: macos-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: macos-${{ matrix.arch }}-
+
+      - uses: ./.github/actions/use-rustolonia
+        with:
+          rid: ${{ matrix.rid }}
+
+      - name: Build
+        env:
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+        run: cargo build --release --locked -p jiffshot -p jiffshot-cli --features jiffshot/static-host --target ${{ matrix.target }}
+
+      - name: Test
+        if: matrix.arch == 'arm64'
+        run: |
+          cargo test --release --locked --workspace --target ${{ matrix.target }}
+
+      - name: Test macOS background CLI launch
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          & ./package/macos/background_selftest.ps1 `
+            -BinaryDirectory "target/${{ matrix.target }}/release" `
+            -Output (Join-Path $env:RUNNER_TEMP 'jiffshot-background-launch')
+
+      - name: Test macOS Grab Text
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/jiffshot-grab-text"
+          mkdir -p "$root"/{library,config,local}
+          trap 'if [[ -f "$root/ui-log.txt" ]]; then cat "$root/ui-log.txt"; fi' EXIT
+          JIFFSHOT_UITEST="$root" JIFFSHOT_UITEST_GRAB_TEXT=1 \
+            JIFFSHOT_LIBRARY="$root/library" JIFFSHOT_CONFIG_DIR="$root/config" \
+            JIFFSHOT_LOCAL_DIR="$root/local" APPDATA="$root/config" LOCALAPPDATA="$root/local" \
+            "target/${{ matrix.target }}/release/jiffshot"
+          grep -Fx 'grab text: editor undo and redo history remained intact' "$root/ui-log.txt"
+          if grep -q '^FAILED:' "$root/ui-log.txt"; then exit 1; fi
+
+      - name: Test macOS canvas deletion shortcuts
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/jiffshot-canvas-keys"
+          mkdir -p "$root"/{library,config,local}
+          trap 'if [[ -f "$root/ui-log.txt" ]]; then cat "$root/ui-log.txt"; fi' EXIT
+          JIFFSHOT_UITEST="$root" JIFFSHOT_UITEST_CANVAS_KEYS=1 \
+            JIFFSHOT_LIBRARY="$root/library" JIFFSHOT_CONFIG_DIR="$root/config" \
+            JIFFSHOT_LOCAL_DIR="$root/local" APPDATA="$root/config" LOCALAPPDATA="$root/local" \
+            "target/${{ matrix.target }}/release/jiffshot"
+          grep -Fx 'canvas keys: Backspace and Command+Backspace keep normal text editing' "$root/ui-log.txt"
+          if grep -q '^FAILED:' "$root/ui-log.txt"; then exit 1; fi
+
+      - name: Test macOS PowerShell scripts
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        env:
+          PESTER_VERSION: 5.9.1
+          PESTER_SHA256: 8dd4060fc3bc895f05bd655e4ab82abe346de54a4e6415dfb727cc8378672b69
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:PESTER_VERSION
+          $package = Join-Path $env:RUNNER_TEMP "pester.$version.nupkg"
+          Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/Pester/$version" -OutFile $package
+          $actual = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $env:PESTER_SHA256) { throw "Pester $version package hash mismatch: $actual" }
+          $moduleRoot = Join-Path $env:RUNNER_TEMP 'PesterModules'
+          $destination = Join-Path $moduleRoot "Pester/$version"
+          [IO.Compression.ZipFile]::ExtractToDirectory($package, $destination)
+          $env:PSModulePath = "$moduleRoot$([IO.Path]::PathSeparator)$env:PSModulePath"
+          Import-Module Pester -RequiredVersion $version
+          & ./package/macos/run-tests.ps1
+
+      - name: Test macOS static host
+        timeout-minutes: 20
+        shell: bash
+        env:
+          RUSTOLONIA_HOST_DIR: ${{ env.RUSTOLONIA_STATIC_HOST_DIR }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p jiffshot --features static-host \
+            --target ${{ matrix.target }} --target-dir target/static-host
+          root="$RUNNER_TEMP/jiffshot-static-host"
+          mkdir -p "$root"/{library,config,local}
+          cp "target/static-host/${{ matrix.target }}/release/jiffshot" "$root/jiffshot"
+          if otool -L "$root/jiffshot" | grep -E 'rustolonia_host|AvaloniaNative|SkiaSharp|HarfBuzzSharp'; then
+            echo 'The static executable depends on a project companion library.' >&2
+            exit 1
+          fi
+          for flag in --internal-check-native-popup-gate --internal-check-native-termination \
+            --internal-check-native-file-drag --internal-check-file-drag-abi; do
+            RUSTOLONIA_HOST_LIB="$root/absent.dylib" "$root/jiffshot" "$flag"
+          done
+          if RUSTOLONIA_HOST_LIB="$root/absent.dylib" \
+            "$root/jiffshot" --internal-check-host-discovery > "$root/discovery.txt" 2>&1; then
+            echo 'A static executable must not report a discoverable host.' >&2
+            exit 1
+          fi
+          grep -F 'the Rustolonia host is statically linked' "$root/discovery.txt"
+          trap 'for file in "$root/stdout.txt" "$root/stderr.txt" "$root/ui-log.txt"; do [[ ! -f "$file" ]] || cat "$file"; done' EXIT
+          RUSTOLONIA_HOST_LIB="$root/absent.dylib" \
+            JIFFSHOT_UITEST="$root" JIFFSHOT_UITEST_APP_NAME=1 \
+            JIFFSHOT_LIBRARY="$root/library" JIFFSHOT_CONFIG_DIR="$root/config" \
+            JIFFSHOT_LOCAL_DIR="$root/local" APPDATA="$root/config" LOCALAPPDATA="$root/local" \
+            "$root/jiffshot" > "$root/stdout.txt" 2> "$root/stderr.txt"
+          grep -Fx 'application name: retained after returning to the editor' "$root/ui-log.txt"
+          if grep -q '^FAILED:' "$root/ui-log.txt"; then exit 1; fi
+
+      - name: Checkout shared Apple signing actions
+        if: steps.signing.outputs.kind == 'unigetui'
+        uses: actions/checkout@v7
+        with:
+          repository: Devolutions/actions
+          ref: v1
+          token: ${{ secrets.DEVOLUTIONSBOT_TOKEN }}
+          path: .ci/devolutions-actions
+          persist-credentials: false
+
+      - name: Configure shared Apple signing
+        id: shared_signing
+        if: steps.signing.outputs.kind == 'unigetui'
+        uses: ./.ci/devolutions-actions/macos-code-sign-setup
+        with:
+          base64_certificate: ${{ secrets.APPLE_APP_DEV_ID_APP_CERTIFICATE }}
+          certificate_password: ${{ secrets.APPLE_APP_DEV_ID_APP_CERTIFICATE_PASSWORD }}
+
+      - name: Extend shared signing keychain timeout
+        if: steps.signing.outputs.kind == 'unigetui'
+        run: security set-keychain-settings -lut 21600 build.keychain
+
+      - name: Configure legacy Apple signing
+        id: legacy_signing
+        if: steps.signing.outputs.kind == 'legacy'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$CERTIFICATE$CERTIFICATE_PASSWORD$IDENTITY$APPLE_ID$TEAM_ID$APP_PASSWORD" ]]; then
+            echo 'enabled=false' >> "$GITHUB_OUTPUT"
+            echo 'notarize=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$CERTIFICATE" || -z "$CERTIFICATE_PASSWORD" || -z "$IDENTITY" ]]; then
+            echo 'Apple signing requires APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD, and APPLE_DEVELOPER_ID.' >&2
+            exit 1
+          fi
+          if [[ -n "$APPLE_ID$TEAM_ID$APP_PASSWORD" && ( -z "$APPLE_ID" || -z "$TEAM_ID" || -z "$APP_PASSWORD" ) ]]; then
+            echo 'Notarization requires APPLE_ID, APPLE_TEAM_ID, and APPLE_APP_PASSWORD.' >&2
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/jiffshot-signing.keychain-db"
+          certificate="$RUNNER_TEMP/jiffshot-signing.p12"
+          trap 'rm -f "$certificate"' EXIT
+          password="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          if [[ -n "$APPLE_ID" ]]; then
+            xcrun notarytool store-credentials jiffshot-ci --keychain "$keychain" --apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APP_PASSWORD"
+            echo 'notarize=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'notarize=false' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package and verify
+        env:
+          IDENTITY: "${{ steps.signing.outputs.enabled == 'true' && (secrets.APPLE_DEVELOPER_ID || vars.APPLE_DEVELOPER_ID || 'Developer ID Application: Devolutions inc.') || '' }}"
+          SIGNING_KIND: ${{ steps.signing.outputs.kind }}
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          NOTARIZE: ${{ steps.signing.outputs.notarize }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(-Binary "target/${{ matrix.target }}/release/jiffshot" -Output macos-package -Arch "${{ matrix.arch }}" -StaticHost -RequireNativePopupGate -RequireNativeTermination -RequireNativeFileDrag)
+          if [[ "$SIGNING_ENABLED" == true ]]; then
+            args+=(-Identity "$IDENTITY")
+            if [[ "$SIGNING_KIND" == legacy ]]; then
+              args+=(-Keychain "$RUNNER_TEMP/jiffshot-signing.keychain-db")
+            fi
+          fi
+          if [[ "$NOTARIZE" == true ]]; then
+            if [[ "$SIGNING_KIND" == legacy ]]; then
+              args+=(-NotaryProfile jiffshot-ci)
+            elif [[ "$SIGNING_KIND" == unigetui ]]; then
+              args+=(-PrepareForExternalNotarization)
+            else
+              echo "Unknown macOS signing mode: $SIGNING_KIND" >&2
+              exit 1
+            fi
+          fi
+          pwsh -NoLogo -NoProfile -File package/macos/build.ps1 "${args[@]}"
+          codesign --verify --deep --strict macos-package/Jiffshot.app
+          if [[ "$SIGNING_KIND" == unigetui && "$NOTARIZE" == true ]]; then
+            ditto -c -k --keepParent macos-package/Jiffshot.app "$RUNNER_TEMP/Jiffshot-app.zip"
+          fi
+
+      - name: Test macOS application name
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/jiffshot-application-name"
+          standalone="$root/standalone"
+          bundled="$root/bundled"
+          mkdir -p "$standalone"/{library,config,local} "$bundled"/{library,config,local}
+          JIFFSHOT_UITEST="$standalone" JIFFSHOT_UITEST_APP_NAME=1 \
+            JIFFSHOT_LIBRARY="$standalone/library" JIFFSHOT_CONFIG_DIR="$standalone/config" \
+            JIFFSHOT_LOCAL_DIR="$standalone/local" APPDATA="$standalone/config" LOCALAPPDATA="$standalone/local" \
+            "target/${{ matrix.target }}/release/jiffshot"
+          cat "$standalone/ui-log.txt"
+          grep -Fx 'application name: retained after returning to the editor' "$standalone/ui-log.txt"
+          env -u RUSTOLONIA_HOST_LIB open -n -W \
+            --env "JIFFSHOT_UITEST=$bundled" --env JIFFSHOT_UITEST_APP_NAME=1 \
+            --env "JIFFSHOT_LIBRARY=$bundled/library" --env "JIFFSHOT_CONFIG_DIR=$bundled/config" \
+            --env "JIFFSHOT_LOCAL_DIR=$bundled/local" --env "APPDATA=$bundled/config" \
+            --env "LOCALAPPDATA=$bundled/local" \
+            --stdout "$bundled/stdout.txt" --stderr "$bundled/stderr.txt" \
+            "$GITHUB_WORKSPACE/macos-package/Jiffshot.app"
+          cat "$bundled/stdout.txt" "$bundled/stderr.txt" "$bundled/ui-log.txt"
+          grep -Fx 'application name: retained after returning to the editor' "$bundled/ui-log.txt"
+          if grep -q '^FAILED:' "$bundled/ui-log.txt"; then
+            exit 1
+          fi
+
+      - name: Notarize the macOS app
+        if: steps.signing.outputs.kind == 'unigetui' && steps.signing.outputs.notarize == 'true'
+        uses: ./.ci/devolutions-actions/macos-notarize
+        with:
+          apple_password: ${{ secrets.APPLE_BOT_PASSWORD }}
+          package_path: ${{ runner.temp }}/Jiffshot-app.zip
+          skip_checksum_validation: 'true'
+          skip_stapling: 'true'
+
+      - name: Build disk image from notarized app
+        id: disk_image
+        if: steps.signing.outputs.kind == 'unigetui' && steps.signing.outputs.notarize == 'true'
+        env:
+          IDENTITY: "${{ secrets.APPLE_DEVELOPER_ID || vars.APPLE_DEVELOPER_ID || 'Developer ID Application: Devolutions inc.' }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          pwsh -NoLogo -NoProfile -File package/macos/staple.ps1 -Path macos-package/Jiffshot.app
+          pwsh -NoLogo -NoProfile -File package/macos/build-notarized-dmg.ps1 \
+            -App macos-package/Jiffshot.app -Output macos-package -Arch "${{ matrix.arch }}" -Identity "$IDENTITY"
+          shopt -s nullglob
+          images=(macos-package/*.dmg)
+          if [[ ${#images[@]} -ne 1 ]]; then
+            echo 'Expected exactly one macOS disk image.' >&2
+            exit 1
+          fi
+          printf 'path=%s\n' "${images[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Notarize the macOS disk image
+        if: steps.signing.outputs.kind == 'unigetui' && steps.signing.outputs.notarize == 'true'
+        uses: ./.ci/devolutions-actions/macos-notarize
+        with:
+          apple_password: ${{ secrets.APPLE_BOT_PASSWORD }}
+          package_path: ${{ steps.disk_image.outputs.path }}
+          skip_stapling: 'true'
+
+      - name: Verify macOS package
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          NOTARIZE: ${{ steps.signing.outputs.notarize }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(macos-package/*.dmg)
+          if [[ ${#images[@]} -ne 1 ]]; then
+            echo 'Expected exactly one macOS disk image.' >&2
+            exit 1
+          fi
+          codesign --verify --deep --strict macos-package/Jiffshot.app
+          hdiutil verify "${images[0]}"
+          status=adhoc
+          if [[ "$SIGNING_ENABLED" == true ]]; then
+            codesign --verify --strict "${images[0]}"
+            status=signed
+          fi
+          if [[ "$NOTARIZE" == true ]]; then
+            pwsh -NoLogo -NoProfile -File package/macos/staple.ps1 -Path "${images[0]}"
+            pwsh -NoLogo -NoProfile -File package/macos/staple.ps1 -Validate -Path macos-package/Jiffshot.app
+            pwsh -NoLogo -NoProfile -File package/macos/staple.ps1 -Validate -Path "${images[0]}"
+            status=notarized
+          fi
+          mountpoint="$RUNNER_TEMP/jiffshot-dmg-${{ matrix.arch }}"
+          mkdir "$mountpoint"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mountpoint" "${images[0]}"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          codesign --verify --deep --strict "$mountpoint/Jiffshot.app"
+          if [[ "$NOTARIZE" == true ]]; then
+            pwsh -NoLogo -NoProfile -File package/macos/staple.ps1 -Validate -Path "$mountpoint/Jiffshot.app"
+          fi
+          hdiutil detach "$mountpoint"
+          trap - EXIT
+          rmdir "$mountpoint"
+          printf '%s\n' "$status" > macos-package/signing.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-macos-${{ matrix.arch }}
+          path: |
+            macos-package/*.dmg
+            macos-package/signing.txt
+          if-no-files-found: error
+
+      - name: Remove temporary legacy signing keychain
+        if: always() && steps.signing.outputs.kind == 'legacy'
+        run: |
+          if [[ -f "$RUNNER_TEMP/jiffshot-signing.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/jiffshot-signing.keychain-db"
+          fi
+
+      - name: Remove shared signing keychain
+        if: always() && steps.signing.outputs.kind == 'unigetui' && steps.shared_signing.outcome != 'skipped'
+        run: |
+          if [[ -f certificate.p12 ]]; then
+            rm -f -- certificate.p12
+          fi
+          keychain="$HOME/Library/Keychains/build.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain"
+          fi
+
+  msi:
+    name: ${{ matrix.rid }} MSI
+    environment:
+      name: ${{ inputs.signing_environment || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            platform: x64
+            test: true
+          - rid: win-arm64
+            platform: arm64
+            test: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jiffshot-${{ matrix.rid }}-packaged
+          path: bin
+
+      - name: Install WiX Toolset
+        shell: pwsh
+        run: |
+          winget install --id WiXToolset.WiXCLI --version 5.0.2.0 --exact --source winget `
+            --accept-source-agreements --accept-package-agreements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wixDir = Join-Path $env:ProgramFiles 'WiX Toolset v5.0\bin'
+          $wixExe = Join-Path $wixDir 'wix.exe'
+          if (-not (Test-Path -LiteralPath $wixExe -PathType Leaf)) {
+            throw "WiX CLI was not installed at $wixExe"
+          }
+          $wixVersion = (& $wixExe --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $wixVersion -notmatch '^5\.0\.2(?:\b|[+-])') {
+            throw "Expected WiX CLI 5.0.2, got '$wixVersion'"
+          }
+          $wixDir >> $env:GITHUB_PATH
+
+      - name: Test MSI platform checks
+        shell: pwsh
+        run: ./package/test-msi-platform.ps1
+
+      - name: Build the MSI
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoToml = Get-Content -LiteralPath Cargo.toml -Raw
+          if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^\s*version\s*=\s*"(?<v>[0-9]+\.[0-9]+\.[0-9]+)"') {
+            throw 'Could not read [workspace.package] version from Cargo.toml'
+          }
+          $expectedVersion = if ([string]::IsNullOrWhiteSpace($env:EXPECTED_VERSION)) {
+            $Matches['v']
+          } elseif ($env:EXPECTED_VERSION -ne $Matches['v']) {
+            throw "Input version '$env:EXPECTED_VERSION' does not match Cargo.toml '$($Matches['v'])'"
+          } else {
+            $env:EXPECTED_VERSION
+          }
+          dotnet build package -c Release -p:Version=$expectedVersion
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pkgExe = Resolve-Path 'package/bin/Release/net472/Jiffshot.Package.exe'
+          $pkgInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($pkgExe)
+          if ($pkgInfo.CompanyName -ne 'Devolutions Inc.') {
+            throw "Jiffshot.Package.exe CompanyName '$($pkgInfo.CompanyName)' does not match 'Devolutions Inc.'"
+          }
+          if ($pkgInfo.ProductName -ne 'Devolutions Jiffshot') {
+            throw "Jiffshot.Package.exe ProductName '$($pkgInfo.ProductName)' does not match 'Devolutions Jiffshot'"
+          }
+          if ($pkgInfo.FileVersion -ne "$expectedVersion.0") {
+            throw "Jiffshot.Package.exe FileVersion '$($pkgInfo.FileVersion)' does not match '$expectedVersion.0'"
+          }
+          if (-not $pkgInfo.ProductVersion.StartsWith($expectedVersion)) {
+            throw "Jiffshot.Package.exe ProductVersion '$($pkgInfo.ProductVersion)' does not start with '$expectedVersion'"
+          }
+          & $pkgExe -bin bin -platform ${{ matrix.platform }} -version $expectedVersion -out msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = (Get-ChildItem -LiteralPath msi -Filter '*.msi' | Select-Object -First 1).FullName
+          . ./package/MsiPlatform.ps1
+          Confirm-MsiPlatformCheck -MsiPath $msi -Platform '${{ matrix.platform }}'
+          Get-ChildItem msi | Format-Table Name, Length
+
+      - name: Test MSI platform mismatch rejection
+        if: matrix.test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem -LiteralPath msi -Filter '*.msi' | Select-Object -First 1).FullName
+          . ./package/MsiPlatform.ps1
+          $mismatchMsi = Join-Path $env:RUNNER_TEMP 'jiffshot-platform-mismatch.msi'
+          $mismatchLog = Join-Path $env:RUNNER_TEMP 'msiexec-mismatch.log'
+          Set-MsiPlatformConditionForTest -SourceMsiPath $msi -DestinationMsiPath $mismatchMsi -TargetPlatform arm64
+          $mismatchProc = Start-Process msiexec.exe -ArgumentList "/i `"$mismatchMsi`" /qn /l*v `"$mismatchLog`"" -Wait -PassThru
+          if ($mismatchProc.ExitCode -ne 1603) {
+            if (Test-Path -LiteralPath $mismatchLog) { Get-Content -LiteralPath $mismatchLog -Tail 50 }
+            throw "Expected platform-mismatched MSI to fail with 1603, got $($mismatchProc.ExitCode)"
+          }
+          $mismatchText = Get-Content -LiteralPath $mismatchLog -Raw
+          $arm64Expectation = Get-MsiPlatformExpectation -Platform arm64
+          if ($mismatchText -notmatch 'Adding NATIVE_ARCHITECTURE property\. Its value is ''AMD64''\.' -or
+              -not $mismatchText.Contains($arm64Expectation.Message, [StringComparison]::Ordinal)) {
+            Get-Content -LiteralPath $mismatchLog -Tail 50
+            throw 'The platform-mismatched MSI did not evaluate NATIVE_ARCHITECTURE via AppSearch before LaunchConditions.'
+          }
+
+      - name: Sign MSI
+        if: github.event_name != 'pull_request' && inputs.signing_environment != ''
+        uses: ./.github/actions/sign
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          TRUSTED_SIGNING_ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.TRUSTED_SIGNING_ACCOUNT_NAME }}
+          TRUSTED_SIGNING_PROFILE_NAME: ${{ secrets.TRUSTED_SIGNING_PROFILE_NAME }}
+          TRUSTED_SIGNING_TIMESTAMP_SERVER: ${{ vars.TRUSTED_SIGNING_TIMESTAMP_SERVER || 'http://timestamp.acs.microsoft.com/' }}
+        with:
+          install_test_signing_root: ${{ inputs.signing_environment == 'publish-test' }}
+          files: msi\*.msi
+
+      - name: Install and uninstall
+        if: matrix.test
+        shell: pwsh
+        env:
+          SIGNING_ENVIRONMENT: ${{ inputs.signing_environment }}
+        run: |
+          $msi = (Get-ChildItem msi/*.msi).FullName
+          $exe = "$env:ProgramFiles\Devolutions\Jiffshot\jiffshot.exe"
+          $cli = "$env:ProgramFiles\Devolutions\Jiffshot\jiffshot-cli.exe"
+          function Invoke-Msiexec($arguments) {
+            $p = Start-Process msiexec.exe -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content msiexec.log -Tail 50; throw "msiexec $arguments exited with $($p.ExitCode)" }
+          }
+          Invoke-Msiexec "/i `"$msi`" /qn /l*v msiexec.log"
+          if (-not (Test-Path $exe)) { throw "$exe is missing" }
+          if (-not (Test-Path $cli)) { throw "$cli is missing" }
+          # With no Jiffshot running, the CLI reports it as unavailable (exit code 3).
+          $reply = & $cli status --no-launch | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 3 -or $reply.error.code -ne 'unavailable') { throw "jiffshot-cli status: exit $LASTEXITCODE, $($reply | ConvertTo-Json -Compress)" }
+          $global:LASTEXITCODE = 0
+          if ('${{ github.event_name }}' -ne 'pull_request' -and -not [string]::IsNullOrWhiteSpace($env:SIGNING_ENVIRONMENT)) {
+            foreach ($installedPath in @($exe, $cli)) {
+              $sig = Get-AuthenticodeSignature -LiteralPath $installedPath
+              if ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate -or $null -eq $sig.TimeStamperCertificate) {
+                throw "Installed binary signature verification failed for ${installedPath}: $($sig.StatusMessage)"
+              }
+            }
+          }
+          $product = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object { $_.DisplayName -eq 'Devolutions Jiffshot' })
+          if ($product.Count -ne 1) { throw 'Expected one Devolutions Jiffshot entry in Programs and Features' }
+          if ($product[0].Publisher -ne 'Devolutions Inc.') { throw "Expected Publisher 'Devolutions Inc.', got '$($product[0].Publisher)'" }
+          $installedVer = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+          if ($installedVer.ProductVersion -ne $product[0].DisplayVersion -or $installedVer.FileVersion -ne "$($product[0].DisplayVersion).0") {
+            throw "Installed jiffshot.exe version ($($installedVer.FileVersion) / $($installedVer.ProductVersion)) does not match MSI DisplayVersion '$($product[0].DisplayVersion)'"
+          }
+          $open = (Get-ItemProperty "HKLM:\Software\Classes\jiffshot.Document\shell\open\command").'(default)'
+          if ($open -notlike "*jiffshot.exe*") { throw "the .jsd association is wrong: $open" }
+          Get-ChildItem "$env:ProgramFiles\Devolutions\Jiffshot" | Format-Table Name, Length
+          Invoke-Msiexec "/x `"$msi`" /qn /l*v msiexec.log"
+          if (Test-Path $exe) { throw "$exe is still there after uninstalling" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-${{ matrix.rid }}-msi
+          path: msi/*.msi
+          if-no-files-found: error
+
+  msix:
+    name: ${{ matrix.rid }} MSIX
+    environment:
+      name: ${{ inputs.signing_environment || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    needs: build
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            architecture: x64
+            test: true
+          - rid: win-arm64
+            architecture: arm64
+            test: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jiffshot-${{ matrix.rid }}-packaged
+          path: bin
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jiffshot-win-x64
+          path: logo-bin
+
+      - name: Test MSIX publisher selection
+        shell: pwsh
+        run: ./package/test-msix-publisher.ps1
+
+      - name: Test MSIX App Installer feed
+        shell: pwsh
+        run: ./package/test-msix-appinstaller.ps1
+
+      - name: Azure login for test MSIX publisher
+        if: inputs.signing_environment == 'publish-test'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Trust test signing root for MSIX publisher
+        if: inputs.signing_environment == 'publish-test'
+        uses: ./.github/actions/trust-test-signing-root
+        with:
+          endpoint: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          account_name: ${{ secrets.TRUSTED_SIGNING_ACCOUNT_NAME }}
+          profile_name: ${{ secrets.TRUSTED_SIGNING_PROFILE_NAME }}
+          certificate_path: ${{ runner.temp }}\artifact-signing-test-root.cer
+
+      - name: Build the MSIX
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          PACKAGE_ARCHITECTURE: ${{ matrix.architecture }}
+          SIGNING_REQUIRED: ${{ github.event_name != 'pull_request' && inputs.signing_environment != '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoToml = Get-Content -LiteralPath Cargo.toml -Raw
+          if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^\s*version\s*=\s*"(?<v>[0-9]+\.[0-9]+\.[0-9]+)"') {
+            throw 'Could not read [workspace.package] version from Cargo.toml'
+          }
+          $workspaceVersion = $Matches['v']
+          $expectedVersion = if ([string]::IsNullOrWhiteSpace($env:EXPECTED_VERSION)) {
+            $workspaceVersion
+          } elseif ($env:EXPECTED_VERSION -ne $workspaceVersion) {
+            throw "Input version '$env:EXPECTED_VERSION' does not match Cargo.toml '$workspaceVersion'"
+          } else {
+            $env:EXPECTED_VERSION
+          }
+          $stage = 'msix\stage'
+          $assets = Join-Path $stage 'Assets'
+          New-Item -ItemType Directory -Force -Path $assets | Out-Null
+          $binaries = @(Get-ChildItem -LiteralPath bin -File |
+            Where-Object { $_.Name -in @('jiffshot.exe', 'jiffshot-cli.exe') -or $_.Extension -eq '.dll' })
+          if (-not ($binaries | Where-Object { $_.Name -eq 'jiffshot.exe' })) { throw 'jiffshot.exe is missing from the build artifact' }
+          if (-not ($binaries | Where-Object { $_.Name -eq 'jiffshot-cli.exe' })) { throw 'jiffshot-cli.exe is missing from the build artifact' }
+          $binaries | Copy-Item -Destination $stage
+          # Logo rendering is architecture-independent, but the ARM64 executable
+          # cannot run on the x64 GitHub-hosted runner.
+          $exe = (Resolve-Path 'logo-bin\jiffshot.exe').Path
+          foreach ($logo in @(
+            @{ Size = 150; Name = 'Square150x150Logo.png' },
+            @{ Size = 44; Name = 'Square44x44Logo.png' },
+            @{ Size = 50; Name = 'StoreLogo.png' }
+          )) {
+            $logoPath = Join-Path $assets $logo.Name
+            $process = Start-Process -FilePath $exe `
+              -ArgumentList @('--write-logo', [string]$logo.Size, "`"$logoPath`"") `
+              -Wait -PassThru
+            if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $logoPath -PathType Leaf)) {
+              throw "Failed to generate MSIX logo $($logo.Name)"
+            }
+          }
+          . ./package/MsixPublisher.ps1
+          $signature = Get-AuthenticodeSignature -LiteralPath $exe
+          $publisher = Get-MsixPublisher -Signature $signature -RequireSigned ($env:SIGNING_REQUIRED -eq 'true')
+          [xml]$manifest = Get-Content -LiteralPath package\AppxManifest.xml -Raw
+          $namespace = [System.Xml.XmlNamespaceManager]::new($manifest.NameTable)
+          $namespace.AddNamespace('appx', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+          $identity = $manifest.SelectSingleNode('/appx:Package/appx:Identity', $namespace)
+          if ($null -eq $identity) { throw 'Package identity is missing from package\AppxManifest.xml' }
+          $identity.SetAttribute('Version', "$expectedVersion.0")
+          $identity.SetAttribute('ProcessorArchitecture', $env:PACKAGE_ARCHITECTURE)
+          $identity.SetAttribute('Publisher', $publisher)
+          $manifest.Save((Join-Path $stage 'AppxManifest.xml'))
+          # The package embeds the same feed that the release publishes, so Windows App
+          # Installer can follow the latest GitHub release to update the MSIX.
+          . ./package/MsixAppInstaller.ps1
+          $feed = Join-Path 'msix' (Get-MsixAppInstallerName -Architecture $env:PACKAGE_ARCHITECTURE)
+          New-MsixAppInstaller -ManifestPath (Join-Path $stage 'AppxManifest.xml') `
+            -Repository $env:GITHUB_REPOSITORY -OutputPath (Join-Path $stage 'Update.appinstaller')
+          Copy-Item -LiteralPath (Join-Path $stage 'Update.appinstaller') -Destination $feed
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $makeAppx = Get-ChildItem -LiteralPath $sdkBin -Directory |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'x64\makeappx.exe') } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1 |
+            ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' }
+          if (-not $makeAppx) { throw "Windows SDK MakeAppx.exe was not found under $sdkBin" }
+          $output = "msix\Devolutions.Jiffshot-$env:PACKAGE_ARCHITECTURE-$expectedVersion.msix"
+          & $makeAppx pack /d $stage /p $output /o
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed with exit code $LASTEXITCODE" }
+          Test-MsixAppInstallerPackage -PackagePath $output -AppInstallerPath $feed -Repository $env:GITHUB_REPOSITORY `
+            -PublishedPackageName (Get-MsixReleasePackageName -Architecture $env:PACKAGE_ARCHITECTURE -Version $expectedVersion)
+          Get-Item -LiteralPath $output, $feed | Format-Table Name, Length
+
+      - name: Sign MSIX
+        if: github.event_name != 'pull_request' && inputs.signing_environment != ''
+        uses: ./.github/actions/sign
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          TRUSTED_SIGNING_ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.TRUSTED_SIGNING_ACCOUNT_NAME }}
+          TRUSTED_SIGNING_PROFILE_NAME: ${{ secrets.TRUSTED_SIGNING_PROFILE_NAME }}
+          TRUSTED_SIGNING_TIMESTAMP_SERVER: ${{ vars.TRUSTED_SIGNING_TIMESTAMP_SERVER || 'http://timestamp.acs.microsoft.com/' }}
+        with:
+          install_test_signing_root: 'false'
+          files: msix/*.msix
+
+      - name: Sign a temporary MSIX for installation testing
+        if: matrix.test && (github.event_name == 'pull_request' || inputs.signing_environment == '')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem -LiteralPath msix -Filter '*.msix' -File)
+          if ($packages.Count -ne 1) { throw "Expected one MSIX, found $($packages.Count)" }
+          $testPackage = Join-Path $env:RUNNER_TEMP 'jiffshot-install-test.msix'
+          Copy-Item -LiteralPath $packages[0].FullName -Destination $testPackage
+          [xml]$manifest = Get-Content -LiteralPath msix\stage\AppxManifest.xml -Raw
+          $publisher = $manifest.Package.Identity.Publisher
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher `
+            -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)
+          "JIFFSHOT_MSIX_TEST_CERT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          $publicCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+            $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+          $store = [System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople', 'LocalMachine')
+          try {
+            $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+            $store.Add($publicCertificate)
+          } finally {
+            $store.Dispose()
+            $publicCertificate.Dispose()
+          }
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signTool = Get-ChildItem -LiteralPath $sdkBin -Directory |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'x64\signtool.exe') } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1 |
+            ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' }
+          if (-not $signTool) { throw "Windows SDK SignTool.exe was not found under $sdkBin" }
+          & $signTool sign /fd SHA256 /s My /sha1 $certificate.Thumbprint $testPackage
+          if ($LASTEXITCODE -ne 0) { throw "SignTool failed with exit code $LASTEXITCODE" }
+          $signature = Get-AuthenticodeSignature -LiteralPath $testPackage
+          if ($signature.Status -ne 'Valid') { throw "Test MSIX signature verification failed: $($signature.StatusMessage)" }
+          "JIFFSHOT_MSIX_TEST_PATH=$testPackage" >> $env:GITHUB_ENV
+
+      - name: Install and uninstall
+        if: matrix.test
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = if ([string]::IsNullOrWhiteSpace($env:EXPECTED_VERSION)) {
+            if ((Get-Content -LiteralPath Cargo.toml -Raw) -notmatch '(?ms)^\[workspace\.package\].*?^\s*version\s*=\s*"(?<v>[0-9]+\.[0-9]+\.[0-9]+)"') {
+              throw 'Could not read [workspace.package] version from Cargo.toml'
+            }
+            $Matches['v']
+          } else {
+            $env:EXPECTED_VERSION
+          }
+          $msix = if ([string]::IsNullOrWhiteSpace($env:JIFFSHOT_MSIX_TEST_PATH)) {
+            "msix\Devolutions.Jiffshot-x64-$version.msix"
+          } else {
+            $env:JIFFSHOT_MSIX_TEST_PATH
+          }
+          if (Get-AppxPackage -Name Devolutions.Jiffshot) { throw 'Jiffshot MSIX is already installed on the test runner' }
+          $added = $false
+          try {
+            Add-AppxPackage -Path $msix -ErrorAction Stop
+            $added = $true
+            $installed = Get-AppxPackage -Name Devolutions.Jiffshot
+            if ($null -eq $installed -or $installed.Version.ToString() -ne "$version.0") {
+              throw "The installed Jiffshot MSIX does not match version $version"
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $installed.InstallLocation 'jiffshot.exe'))) {
+              throw 'The installed MSIX does not contain jiffshot.exe'
+            }
+            [xml]$installedManifest = Get-AppxPackageManifest -Package $installed.PackageFullName
+            $manifestNs = [System.Xml.XmlNamespaceManager]::new($installedManifest.NameTable)
+            $manifestNs.AddNamespace('appx', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+            $manifestNs.AddNamespace('desktop', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10')
+            $extensions = $installedManifest.SelectNodes(
+              '/appx:Package/appx:Applications/appx:Application[@Id="Jiffshot"]/appx:Extensions/desktop:Extension[@Category="windows.startupTask"]',
+              $manifestNs)
+            if ($extensions.Count -ne 1 -or $extensions[0].Executable -ne 'jiffshot.exe' -or
+                $extensions[0].EntryPoint -ne 'Windows.FullTrustApplication' -or
+                $extensions[0].GetAttribute('Parameters', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10') -ne '--background') {
+              throw 'The installed MSIX does not contain the expected startup extension'
+            }
+            $tasks = $extensions[0].SelectNodes('desktop:StartupTask', $manifestNs)
+            if ($tasks.Count -ne 1 -or $tasks[0].TaskId -ne 'JiffshotStartup' -or $tasks[0].Enabled -ne 'false') {
+              throw 'The installed MSIX startup task does not match the first-launch opt-out policy'
+            }
+            $manifestNs.AddNamespace('rescap', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities')
+            $uiAccessCap = $installedManifest.SelectSingleNode(
+              '/appx:Package/appx:Capabilities/rescap:Capability[@Name="uiAccess"]', $manifestNs)
+            if ($null -eq $uiAccessCap) {
+              throw 'The installed MSIX does not declare the uiAccess restricted capability'
+            }
+            $manifestNs.AddNamespace('uap13', 'http://schemas.microsoft.com/appx/manifest/uap/windows10/13')
+            $autoUpdate = $installedManifest.SelectSingleNode(
+              '/appx:Package/appx:Properties/uap13:AutoUpdate/uap13:AppInstaller', $manifestNs)
+            if ($null -eq $autoUpdate -or $autoUpdate.File -ne 'Update.appinstaller' -or
+                -not (Test-Path -LiteralPath (Join-Path $installed.InstallLocation 'Update.appinstaller') -PathType Leaf)) {
+              throw 'The installed MSIX does not declare its embedded App Installer update feed'
+            }
+            $cli = Join-Path $installed.InstallLocation 'jiffshot-cli.exe'
+            $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\jiffshot-cli.exe'
+            foreach ($cliPath in @($cli, $alias)) {
+              if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) {
+                throw "The installed Jiffshot CLI is missing: $cliPath"
+              }
+              $help = & $cliPath --help-agent | Out-String
+              if ($LASTEXITCODE -ne 0 -or $help -notmatch '(?m)^jiffshot-cli for AI agents\r?$') {
+                throw "The installed Jiffshot CLI failed to run at ${cliPath} (exit $LASTEXITCODE)"
+              }
+            }
+          } finally {
+            if ($added) {
+              $installed = Get-AppxPackage -Name Devolutions.Jiffshot
+              if ($null -ne $installed) { Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop }
+            }
+          }
+          if (Get-AppxPackage -Name Devolutions.Jiffshot) { throw 'Jiffshot MSIX is still installed after removal' }
+
+      - name: Remove MSIX test certificate
+        if: always() && matrix.test && env.JIFFSHOT_MSIX_TEST_CERT != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $trusted = "Cert:\LocalMachine\TrustedPeople\$env:JIFFSHOT_MSIX_TEST_CERT"
+          $personal = "Cert:\CurrentUser\My\$env:JIFFSHOT_MSIX_TEST_CERT"
+          if (Test-Path -LiteralPath $trusted) { Remove-Item -LiteralPath $trusted -ErrorAction Stop }
+          if (Test-Path -LiteralPath $personal) { Remove-Item -LiteralPath $personal -DeleteKey -ErrorAction Stop }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jiffshot-${{ matrix.rid }}-msix
+          path: |
+            msix/*.msix
+            msix/*.appinstaller
+          if-no-files-found: error

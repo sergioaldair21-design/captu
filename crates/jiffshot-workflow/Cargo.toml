@@ -1,0 +1,37 @@
+[package]
+name = "jiffshot-workflow"
+description = "Jiffshot's capture side: tray, hotkeys, selection overlay, recording and the post-capture workflow"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+test-control = ["jiffshot-control/test-util"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+jiffshot-doc = { path = "../jiffshot-doc" }
+jiffshot-i18n = { path = "../jiffshot-i18n" }
+jiffshot-video = { path = "../jiffshot-video" }
+tiny-skia.workspace = true
+resvg = { version = "0.45", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+jiffshot-capture = { path = "../jiffshot-capture" }
+jiffshot-control = { path = "../jiffshot-control" }
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+windows = { workspace = true, features = ["ApplicationModel", "ApplicationModel_Activation"] }
+windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_Storage_Packaging_Appx"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+jiffshot-capture = { path = "../jiffshot-capture" }
+jiffshot-control = { path = "../jiffshot-control" }
+libc.workspace = true
+block2.workspace = true
+dispatch2.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true

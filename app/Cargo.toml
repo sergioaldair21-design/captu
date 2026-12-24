@@ -1,0 +1,76 @@
+[package]
+name = "jiffshot"
+description = "Captu, a screen capture tool and image and video editor"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "captu"
+path = "src/main.rs"
+
+[features]
+static-host = ["rustolonia/static-host"]
+
+[dependencies]
+rustolonia.workspace = true
+# Only for the build script to find the staged host (DEP_RUSTOLONIA_HOST_HOST_DIR).
+rustolonia-sys.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+tiny-skia.workspace = true
+parking_lot = "0.12"
+serde.workspace = true
+serde_json.workspace = true
+# rustls with the aws-lc-rs provider: post-quantum key exchange, no ring.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+zip.workspace = true
+jiffshot-doc = { path = "../crates/jiffshot-doc" }
+jiffshot-i18n = { path = "../crates/jiffshot-i18n" }
+
+[target.'cfg(windows)'.dependencies]
+jiffshot-capture = { path = "../crates/jiffshot-capture" }
+jiffshot-workflow = { path = "../crates/jiffshot-workflow" }
+windows = { workspace = true, features = ["ApplicationModel", "Foundation", "Management_Deployment", "Win32_Storage_EnhancedStorage", "Win32_UI_Shell_PropertiesSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Media_Audio", "Win32_Security_Credentials", "Win32_Storage_Packaging_Appx", "Win32_System_Recovery", "Win32_UI_Shell_Common"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+async-channel = "2"
+async-io = "2"
+dirs = "6"
+futures-lite = "2"
+futures-util = "0.3"
+gstreamer = "0.24"
+gstreamer-app = "0.24"
+gstreamer-pbutils = "0.24"
+gstreamer-video = { version = "0.24", features = ["v1_18"] }
+jiffshot-capture = { path = "../crates/jiffshot-capture" }
+jiffshot-control = { path = "../crates/jiffshot-control" }
+jiffshot-video = { path = "../crates/jiffshot-video" }
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
+libc.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+tempfile = "3"
+x11rb = { version = "0.13", default-features = false, features = ["screensaver"] }
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Preserve existing development host discovery outside macOS.
+rustolonia = { workspace = true, features = ["dev-host-path"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+jiffshot-capture = { path = "../crates/jiffshot-capture" }
+jiffshot-workflow = { path = "../crates/jiffshot-workflow" }
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-graphics.workspace = true
+block2.workspace = true
+dispatch2.workspace = true
+libc.workspace = true
