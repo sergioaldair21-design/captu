@@ -825,7 +825,14 @@ impl Decor {
         self.label_size.set_font_size(font_dips)?;
         self.label.set_padding(d(pad))?;
         at(&self.label, dx(label.x), dy(label.y))?;
-        self.label.set_visible(true)?;
+        let is_manual_drag = st.lit_kind == 0 && !area.is_empty();
+        let label_opacity = if is_manual_drag {
+            1.0
+        } else {
+            (0.55 * (1.0 - scene.hint_hidden)).clamp(0.0, 0.55)
+        };
+        self.label.set_opacity(label_opacity)?;
+        self.label.set_visible(!(area.is_empty() && scene.title.is_empty()) && label_opacity > 0.01)?;
 
         if st.has(api::FLAG_HELP) && !scene.help.is_empty() {
             if self.help_shown != scene.help {
