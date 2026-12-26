@@ -7,7 +7,7 @@ use crate::ui::dark_blue;
 use crate::ui::UiOnly;
 use crate::vm::{MainViewModel, MainViewModelSink};
 use rustolonia::{
-    AnyEl, AppScope, Brush, Button, Color, ComboBox, ComboBoxItem, Command, ContextMenu, Control, Effect, El, EventSubscription, FontWeight, ItemList, ReactiveScope, Rectangle, Result, Signal, TextBlock, TextBox, Upcast,
+    AnyEl, AppScope, Border, Brush, Button, Color, ComboBox, ComboBoxItem, Command, ContextMenu, Control, Effect, El, EventSubscription, ItemList, ReactiveScope, Rectangle, Result, Signal, TextBlock, TextBox, ToggleButton, Upcast,
     Variant,
 };
 use std::cell::{Cell, RefCell};
@@ -217,14 +217,14 @@ pub fn brand_foreground(theme: Theme) -> u32 {
     WHITE
 }
 
-/// Selection tint for active light-mode tool buttons and highlights.
+/// Selection tint for active tool buttons and highlights.
 pub fn brand_selection(theme: Theme) -> u32 {
     let dark = theme.dark.get();
     let resolved = crate::ui::theme_kit::active_theme();
     if resolved.custom_palette && resolved.dark == dark {
         return resolved.surface.selection;
     }
-    0xFFDCEEFF
+    if cfg!(windows) && dark { dark_blue::SELECTION } else { 0xFFDCEEFF }
 }
 /// Picked captures, favorites and unsaved edits.
 pub const ORANGE: u32 = 0xFFF5A623;
@@ -264,10 +264,9 @@ pub fn file_name(uri: &str) -> String {
 pub fn section_key(theme: Theme, key: &'static str) -> El<TextBlock> {
     TextBlock::el()
         .text(crate::i18n::text(key))
-        .font_size(11.0)
-        .font_weight(FontWeight::DemiBold)
-        .foreground(theme.brush(Tone::Muted))
-        .margin((0.0, 14.0, 0.0, 6.0))
+        .font_size(12.0)
+        .foreground(theme.brush(Tone::Caption))
+        .margin((0.0, 16.0, 0.0, 8.0))
 }
 
 /// Reactive localized small muted text.
@@ -283,7 +282,8 @@ pub fn note_key(theme: Theme, key: &'static str) -> El<TextBlock> {
 pub fn chip_key(key: &'static str) -> El<Button> {
     Button::el()
         .content(crate::i18n::text(key))
-        .padding((8.0, 3.0))
+        .padding((8.0, 4.0))
+        .corner_radius(6.0)
         .margin((0.0, 0.0, 4.0, 4.0))
         .font_size(11.5)
 }
@@ -291,6 +291,24 @@ pub fn chip_key(key: &'static str) -> El<Button> {
 /// A flat status-bar button (`Button.bar`).
 pub fn bar(label: impl Into<AnyEl>) -> El<Button> {
     Button::el().content(label.into()).padding((8.0, 2.0)).min_height(0.0).font_size(12.0).background(solid(TRANSPARENT))
+}
+
+/// Gives a toggle a quiet selection tint while `on`: its content is painted over the
+/// template's checked fill, which always has the Windows accent color.
+pub fn quiet_toggle(theme: Theme, on: Signal<bool>, padding: (f64, f64), toggle: El<ToggleButton>, content: impl Into<AnyEl>) -> El<ToggleButton> {
+    toggle
+        .padding(0.0)
+        .min_height(0.0)
+        .border_thickness(0.0)
+        .corner_radius(8.0)
+        .background(solid(TRANSPARENT))
+        .content(
+            Border::el()
+                .padding(padding)
+                .corner_radius(6.0)
+                .background(move || solid(if on.get() { brand_selection(theme) } else { TRANSPARENT }))
+                .child(content.into()),
+        )
 }
 
 /// A thin vertical divider between groups of buttons.

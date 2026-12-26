@@ -167,6 +167,8 @@ static HOOK_MESSAGE: AtomicU32 = AtomicU32::new(0);
 static HOOK_WPARAM: AtomicUsize = AtomicUsize::new(0);
 static HOOK_PAUSED_PTR: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
 static SWALLOW_S_UP: AtomicBool = AtomicBool::new(false);
+/// Off while another capture key is configured, so Windows gets `Win+Shift+S` back.
+static HOOK_WANTED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn is_win_shift_s_shortcut(
     vk: u32,
@@ -208,7 +210,8 @@ unsafe extern "system" fn win_shift_s_hook_proc(
         let msg = wparam as u32;
         if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
             let paused_ptr = HOOK_PAUSED_PTR.load(Ordering::Acquire);
-            let paused = !paused_ptr.is_null() && (*paused_ptr).load(Ordering::SeqCst);
+            let paused = !HOOK_WANTED.load(Ordering::SeqCst)
+                || (!paused_ptr.is_null() && (*paused_ptr).load(Ordering::SeqCst));
             let injected = (kb.flags & LLKHF_INJECTED) != 0;
             let win_down =
                 GetAsyncKeyState(VK_LWIN as i32) < 0 || GetAsyncKeyState(VK_RWIN as i32) < 0;
@@ -247,6 +250,11 @@ unsafe extern "system" fn win_shift_s_hook_proc(
 /// Returns whether the low-level `Win+Shift+S` hook is currently installed.
 pub fn win_shift_s_hook_active() -> bool {
     HOOK_TARGET_HWND.load(Ordering::Acquire) != 0
+}
+
+/// Lets the hook take `Win+Shift+S` only while it is the configured capture key.
+pub fn set_win_shift_s_capture_key(modifiers: HOT_KEY_MODIFIERS, vk: u16) {
+    HOOK_WANTED.store(is_win_shift_s_key(modifiers, vk), Ordering::SeqCst);
 }
 
 /// Returns whether a hotkey tuple represents `Win+Shift+S`.
@@ -320,6 +328,14 @@ mod tests {
         assert!(!is_win_shift_s_shortcut(s, false, true, false, false, false, false));
         assert!(!is_win_shift_s_shortcut(s, true, false, false, false, false, false));
         assert!(!is_win_shift_s_shortcut(b'A' as u32, true, true, false, false, false, false));
+    }
+
+    #[test]
+    fn hook_takes_win_shift_s_only_while_it_is_the_capture_key() {
+        set_win_shift_s_capture_key(MOD_WIN | MOD_SHIFT, b'S' as u16);
+        assert!(HOOK_WANTED.load(Ordering::SeqCst));
+        set_win_shift_s_capture_key(0, VK_SNAPSHOT);
+        assert!(!HOOK_WANTED.load(Ordering::SeqCst));
     }
 
     unsafe extern "system" fn test_wndproc(

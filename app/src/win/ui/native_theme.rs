@@ -1,6 +1,7 @@
 //! Native Windows title-bar colors for the editor.
 
-use super::{capture_view::parts, dark_blue};
+use super::{capture_view::parts, theme_kit};
+use crate::desktop_theme::Surface;
 use rustolonia::{AppScope, Window};
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::HWND;
@@ -10,13 +11,14 @@ use windows_sys::Win32::Graphics::Dwm::{
 
 static REPORTED_FAILURE: AtomicBool = AtomicBool::new(false);
 
-fn caption_colors(dark: bool) -> (u32, u32) {
+/// `#AARRGGBB` as the `0x00BBGGRR` that DWM takes.
+fn colorref(argb: u32) -> u32 {
+    ((argb & 0xFF) << 16) | (argb & 0xFF00) | ((argb >> 16) & 0xFF)
+}
+
+fn caption_colors(dark: bool, surface: &Surface) -> (u32, u32) {
     if dark {
-        let rgb = dark_blue::CHROME;
-        (
-            ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF),
-            dark_blue::TEXT & 0x00FF_FFFF,
-        )
+        (colorref(surface.tray), colorref(surface.text))
     } else {
         (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT)
     }
@@ -40,7 +42,10 @@ pub fn apply(scope: &AppScope, window: &Window) {
         return;
     };
     let hwnd = handle as HWND;
-    let (caption, text) = caption_colors(parts::dark_theme(scope));
+    let (caption, text) = {
+        let dark = parts::dark_theme(scope);
+        caption_colors(dark, &theme_kit::surface_for(dark))
+    };
     let status = set_color(hwnd, DWMWA_CAPTION_COLOR as u32, caption);
     if status < 0 && !REPORTED_FAILURE.swap(true, Ordering::Relaxed) {
         eprintln!(
@@ -71,9 +76,10 @@ mod tests {
 
     #[test]
     fn caption_uses_readable_dark_colors_and_system_defaults_for_light() {
-        assert_eq!(caption_colors(true), (0x001D110C, 0x00FFFFFF));
+        assert_eq!(caption_colors(true, &Surface::for_theme(true)), (0x001D110C, 0x00FFFFFF));
+        assert_eq!(caption_colors(true, &Surface::graphite()), (0x00110F0E, 0x00F6F4F4));
         assert_eq!(
-            caption_colors(false),
+            caption_colors(false, &Surface::for_theme(false)),
             (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT)
         );
     }

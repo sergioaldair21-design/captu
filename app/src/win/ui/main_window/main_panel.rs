@@ -433,12 +433,11 @@ fn amount_section(s: MainViewModelSink, theme: Theme) -> El<StackPanel> {
             TextBlock::el()
                 .text(move || {
                     let lang = crate::i18n::current();
-                    s.amount_label.with(|l| jiffshot_i18n::amount_label(lang, l).to_uppercase())
+                    s.amount_label.with(|l| jiffshot_i18n::amount_label(lang, l).to_owned())
                 })
-                .font_size(11.0)
-                .font_weight(FontWeight::DemiBold)
-                .foreground(theme.brush(Tone::Muted))
-                .margin((0.0, 10.0, 0.0, 4.0)),
+                .font_size(12.0)
+                .foreground(theme.brush(Tone::Caption))
+                .margin((0.0, 16.0, 0.0, 8.0)),
         )
         .child(
             DockPanel::el().child(value_label(s.amount.local())).child(

@@ -4,14 +4,14 @@
 //! Shift+click to select a range.
 
 use super::main_common::{
-    act, brand_text, choice_box_mapped, command, retain_in_scope, solid, with_lazy_context_menu,
+    act, brand_text, choice_box_mapped, command, quiet_toggle, retain_in_scope, solid, with_lazy_context_menu,
     Ctx, Theme, Tone, ORANGE, TRANSPARENT, WHITE,
 };
 use crate::library::Selection;
 use crate::vm::{LibraryItemFields, LibraryItemViewModel, MainViewModelSink};
 use rustolonia::{
     Border, Button, ControlKeyDownEventArgs, Dock, DockPanel, El, Ellipse, FontWeight, Grid,
-    HorizontalAlignment, Image, Key, MenuItem, NavigationMethod, NodeRef, Orientation, Panel,
+    HorizontalAlignment, Image, Key, MenuItem, NavigationMethod, NodeRef, Orientation, Panel, Path,
     Result, ScrollBarVisibility, ScrollViewer, Separator, Signal, Slider, StackPanel, Stretch,
     TextBlock, TextBox, ToggleButton, VerticalAlignment, WrapPanel,
 };
@@ -100,13 +100,16 @@ pub fn library_panel(ctx: &Ctx) -> El<Border> {
                         }),
                 )
                 .child(
-                    ToggleButton::el()
-                        .content(crate::i18n::text("library.view_button"))
-                        .checked(expanded.two_way())
-                        .padding((8.0, 2.0))
-                        .font_size(11.0)
-                        .vertical_alignment(VerticalAlignment::Center)
-                        .tool_tip_tip(crate::i18n::tip_with_shortcut("library.view_tip", "Ctrl+L")),
+                    quiet_toggle(
+                        theme,
+                        expanded.local(),
+                        (8.0, 4.0),
+                        ToggleButton::el()
+                            .checked(expanded.two_way())
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .tool_tip_tip(crate::i18n::tip_with_shortcut("library.view_tip", "Ctrl+L")),
+                        TextBlock::el().text(crate::i18n::text("library.view_button")).font_size(11.0).foreground(theme.brush(Tone::Text)),
+                    ),
                 )
                 .child(
                     small(Button::el().content(crate::i18n::text("library.open_folder")))
@@ -340,9 +343,12 @@ pub(super) fn tile(s: MainViewModelSink, theme: Theme, key: u64) -> El<TileCard>
                 .visible(move || fields.with(|f| f.kind == "Video")),
         )
         .child(
-            TextBlock::el()
-                .text("📌")
-                .font_size(13.0)
+            Path::el()
+                .width(16.0)
+                .height(16.0)
+                .data(super::super::icons::vector::PIN)
+                .stroke(move || Some(theme.get(Tone::Text)))
+                .stroke_thickness(1.4)
                 .horizontal_alignment(HorizontalAlignment::Left)
                 .vertical_alignment(VerticalAlignment::Top)
                 .visible(get(|f| f.is_pinned))

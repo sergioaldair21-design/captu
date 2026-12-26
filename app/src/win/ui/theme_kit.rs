@@ -45,7 +45,7 @@ impl ButtonRole {
 thread_local! {
     static ACTIVE_THEME: RefCell<Option<Signal<ResolvedTheme>>> = const { RefCell::new(None) };
     static CURRENT_PREFERENCE: RefCell<String> = RefCell::new(crate::settings::DEFAULT_THEME.to_owned());
-    static LAST_STYLED: RefCell<Option<(Surface, Surface)>> = const { RefCell::new(None) };
+    static LAST_STYLED: RefCell<Option<(Surface, Surface, bool)>> = const { RefCell::new(None) };
 }
 
 fn to_theme_variant(variant: RequestedVariant) -> ThemeVariant {
@@ -132,7 +132,7 @@ pub fn apply_preference(scope: &AppScope, preference: &str) -> Result<()> {
     } else {
         (Surface::for_theme(true), resolved.surface)
     };
-    sync_styles(scope, dark_surface, light_surface)?;
+    sync_styles(scope, dark_surface, light_surface, resolved.dark)?;
     Ok(())
 }
 
@@ -146,12 +146,14 @@ pub fn refresh_active_theme(scope: &AppScope) -> Result<()> {
 /// link buttons, plus compact Preferences tabs.
 #[cfg(test)]
 pub fn build_stylesheet() -> StyleSheet {
-    build_stylesheet_for(Surface::for_theme(true), Surface::for_theme(false))
+    build_stylesheet_for(Surface::for_theme(true), Surface::for_theme(false), true)
 }
 
 /// Builds the button/tab stylesheet using explicit dark and light [`Surface`] palettes.
-pub fn build_stylesheet_for(dark_surface: Surface, light_surface: Surface) -> StyleSheet {
-    let mut rules = Vec::new();
+/// `dark` picks the one that plain inputs and sliders use.
+pub fn build_stylesheet_for(dark_surface: Surface, light_surface: Surface, dark: bool) -> StyleSheet {
+    // First, so that the button roles below win over them.
+    let mut rules = control_rules(if dark { dark_surface } else { light_surface });
     let fade = Duration::from_millis(90);
 
     for (s, suffix) in [(dark_surface, "dark"), (light_surface, "light")] {
@@ -326,11 +328,25 @@ pub fn build_stylesheet_for(dark_surface: Surface, light_surface: Surface) -> St
     StyleSheet::from(rules)
 }
 
-fn sync_styles(scope: &AppScope, dark_surface: Surface, light_surface: Surface) -> Result<()> {
-    let pair = (dark_surface, light_surface);
+/// Inputs and sliders in Captu's own palette. Slider thumbs and check boxes keep the
+/// Windows accent color: Rustolonia styles do not reach those template parts.
+fn control_rules(s: Surface) -> Vec<Style> {
+    let mut rules = vec![Style::control("Slider").foreground(argb_color(s.muted_text))];
+    for input in ["ComboBox", "TextBox"] {
+        rules.push(
+            Style::control(input).corner_radius(6.0).border_thickness(1.0).background(argb_color(s.card)).border_brush(argb_color(s.input_border)),
+        );
+        rules.push(Style::control(input).hover().background(argb_color(s.hover)).border_brush(argb_color(s.strong_border)));
+        rules.push(Style::control(input).focused().background(argb_color(s.card)).border_brush(argb_color(s.accent)));
+    }
+    rules
+}
+
+fn sync_styles(scope: &AppScope, dark_surface: Surface, light_surface: Surface, dark: bool) -> Result<()> {
+    let pair = (dark_surface, light_surface, dark);
     let already = LAST_STYLED.with(|last| *last.borrow() == Some(pair));
     if !already {
-        scope.apply_styles(build_stylesheet_for(dark_surface, light_surface))?;
+        scope.apply_styles(build_stylesheet_for(dark_surface, light_surface, dark))?;
         LAST_STYLED.with(|last| *last.borrow_mut() = Some(pair));
     }
     Ok(())
@@ -344,7 +360,7 @@ pub fn ensure_styles(scope: &AppScope) -> Result<()> {
     } else {
         (Surface::for_theme(true), resolved.surface)
     };
-    sync_styles(scope, dark_surface, light_surface)
+    sync_styles(scope, dark_surface, light_surface, resolved.dark)
 }
 
 /// Applies a theme-following button role class to an imperative control.
@@ -462,7 +478,7 @@ mod tests {
     #[test]
     fn custom_stylesheet_applies_accent_and_contrast_foreground() {
         let custom_dark = Surface::with_accent(true, crate::desktop_theme::Rgb::new(0x88, 0xC0, 0xD0));
-        let json = build_stylesheet_for(custom_dark, Surface::for_theme(false)).to_json();
+        let json = build_stylesheet_for(custom_dark, Surface::for_theme(false), true).to_json();
         assert!(
             json.contains(&custom_dark.accent.to_string()),
             "stylesheet should contain custom accent ARGB {}",

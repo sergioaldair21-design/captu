@@ -19,7 +19,7 @@ mod video_timeline;
 use super::canvas_view::{CanvasView, FLAG_CHANGED};
 use super::icons::vector as vicons;
 use self::main_bars::{narration_bar, status_bar, video_bar, ZoomView};
-use self::main_common::{brand_text, call, rule, run, solid, Ctx, Theme, Tone, RED, TRANSPARENT, WHITE};
+use self::main_common::{brand_accent, brand_foreground, brand_text, call, quiet_toggle, rule, run, solid, Ctx, Theme, Tone, TRANSPARENT};
 use self::main_library::library_panel;
 use self::main_menu::{create_flyout, share_flyout};
 use self::main_panel::{side_bar, side_bar_splitter};
@@ -139,30 +139,20 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
     let wide_chrome = move || bar_width.get() >= 1100.0;
     let tab = move |label_key: &'static str, library: bool, tip: Box<dyn Fn() -> String>| {
         let on = move || expanded.get() == library;
-        let underline_on = on;
         let weight_on = on;
         Button::el()
             .name(if library { "TabLibrary" } else { "TabEditor" })
             .automation_properties_name(crate::i18n::text(label_key))
             .tool_tip_tip(tip)
-            .padding((12.0, 5.0, 12.0, 4.0))
-            .corner_radius(4.0)
+            .padding((12.0, 6.0))
+            .corner_radius(6.0)
             .background(move || if on() { theme.get(Tone::Well) } else { solid(TRANSPARENT) })
             .content(
-                StackPanel::el()
-                    .spacing(3.0)
-                    .child(
-                        TextBlock::el()
-                            .text(crate::i18n::text(label_key))
-                            .horizontal_alignment(HorizontalAlignment::Center)
-                            .font_weight(move || if weight_on() { FontWeight::DemiBold } else { FontWeight::Normal }),
-                    )
-                    .child(
-                        Border::el()
-                            .height(2.0)
-                            .corner_radius(1.0)
-                            .background(move || if underline_on() { solid(brand_text(theme)) } else { solid(TRANSPARENT) }),
-                    ),
+                TextBlock::el()
+                    .text(crate::i18n::text(label_key))
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .foreground(move || theme.get(if on() { Tone::Text } else { Tone::Caption }))
+                    .font_weight(move || if weight_on() { FontWeight::DemiBold } else { FontWeight::Normal }),
             )
             .command(main_common::act(move || expanded.set_if_changed(library)))
     };
@@ -174,7 +164,7 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
             .width(14.0)
             .height(14.0)
             .data(path_data)
-            .stroke(move || Some(if active.get() { solid(WHITE) } else { theme.get(Tone::Text) }))
+            .stroke(move || Some(if active.get() { solid(brand_text(theme)) } else { theme.get(Tone::Text) }))
             .stroke_thickness(1.4)
             .vertical_alignment(VerticalAlignment::Center);
         let text = TextBlock::el()
@@ -182,7 +172,7 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
             .margin((6.0, 0.0, 0.0, 0.0))
             .vertical_alignment(VerticalAlignment::Center)
             .visible(wide_chrome)
-            .foreground(move || if active.get() { solid(WHITE) } else { theme.get(Tone::Text) });
+            .foreground(move || if active.get() { solid(brand_text(theme)) } else { theme.get(Tone::Text) });
         StackPanel::el()
             .orientation(Orientation::Horizontal)
             .vertical_alignment(VerticalAlignment::Center)
@@ -231,10 +221,10 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
                 .width(12.0)
                 .height(12.0)
                 .data(vicons::CAPTURE_DOT)
-                .fill(solid(WHITE))
+                .fill(move || solid(brand_foreground(theme)))
                 .vertical_alignment(VerticalAlignment::Center),
         )
-        .child(TextBlock::el().text(crate::i18n::text("topbar.capture")).foreground(solid(WHITE)).font_weight(FontWeight::DemiBold).vertical_alignment(VerticalAlignment::Center));
+        .child(TextBlock::el().text(crate::i18n::text("topbar.capture")).foreground(move || solid(brand_foreground(theme))).font_weight(FontWeight::DemiBold).vertical_alignment(VerticalAlignment::Center));
 
     let left = StackPanel::el()
         .dock_panel_dock(Dock::Left)
@@ -254,11 +244,11 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
                 .name("OpenCaptureWindow")
                 .automation_properties_name(crate::i18n::text("topbar.capture"))
                 .content(capture_content)
-                .padding((11.0, 5.0))
-                .corner_radius(4.0)
+                .padding((12.0, 6.0))
+                .corner_radius(6.0)
                 .tool_tip_tip(crate::i18n::tip_with_shortcut("topbar.capture.tip", "Ctrl+Shift+N"))
-                .background(solid(RED))
-                .foreground(solid(WHITE))
+                .background(move || solid(brand_accent(theme)))
+                .foreground(move || solid(brand_foreground(theme)))
                 .command(main_common::command(s.open_capture_window_enabled.local(), |m| m.open_capture_window())),
         )
         .child(
@@ -267,8 +257,9 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
                     .name("CreateMenu")
                     .automation_properties_name(crate::i18n::text("topbar.create"))
                     .content(action_content(vicons::CREATE_PLUS, "topbar.create", true))
-                    .padding((10.0, 5.0))
-                    .corner_radius(4.0)
+                    .padding((10.0, 6.0))
+                    .corner_radius(6.0)
+                    .background(solid(TRANSPARENT))
                     .tool_tip_tip(crate::i18n::text("topbar.create.tip")),
                 create_flyout(ctx),
             ),
@@ -281,32 +272,39 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
         .vertical_alignment(VerticalAlignment::Center)
         .child(rule(theme, (4.0, 6.0)))
         .child(
-            ToggleButton::el()
-                .name("TogglePropertiesPanel")
-                .automation_properties_name(crate::i18n::text("topbar.properties"))
-                .content(toggle_content(vicons::PROPERTIES_SLIDERS, "topbar.properties", s.show_side_bar.local()))
-                .checked(s.show_side_bar.two_way())
-                .padding((10.0, 5.0))
-                .corner_radius(4.0)
-                .tool_tip_tip(crate::i18n::text("topbar.properties.tip")),
+            quiet_toggle(
+                theme,
+                s.show_side_bar.local(),
+                (10.0, 6.0),
+                ToggleButton::el()
+                    .name("TogglePropertiesPanel")
+                    .automation_properties_name(crate::i18n::text("topbar.properties"))
+                    .checked(s.show_side_bar.two_way())
+                    .tool_tip_tip(crate::i18n::text("topbar.properties.tip")),
+                toggle_content(vicons::PROPERTIES_SLIDERS, "topbar.properties", s.show_side_bar.local()),
+            ),
         )
         .child(
-            ToggleButton::el()
-                .name("ToggleEffectsPanel")
-                .automation_properties_name(crate::i18n::text("topbar.effects"))
-                .content(toggle_content(vicons::EFFECTS_SPARKLE, "topbar.effects", s.show_effects.local()))
-                .checked(s.show_effects.two_way())
-                .padding((10.0, 5.0))
-                .corner_radius(4.0)
-                .tool_tip_tip(crate::i18n::text("topbar.effects.tip")),
+            quiet_toggle(
+                theme,
+                s.show_effects.local(),
+                (10.0, 6.0),
+                ToggleButton::el()
+                    .name("ToggleEffectsPanel")
+                    .automation_properties_name(crate::i18n::text("topbar.effects"))
+                    .checked(s.show_effects.two_way())
+                    .tool_tip_tip(crate::i18n::text("topbar.effects.tip")),
+                toggle_content(vicons::EFFECTS_SPARKLE, "topbar.effects", s.show_effects.local()),
+            ),
         )
         .child(
             Button::el()
                 .name("CopyImage")
                 .automation_properties_name(crate::i18n::text("topbar.copy_image"))
                 .content(action_content(vicons::COPY_SHEETS, "topbar.copy_image", false))
-                .padding((10.0, 5.0))
-                .corner_radius(4.0)
+                .padding((10.0, 6.0))
+                .corner_radius(6.0)
+                .background(solid(TRANSPARENT))
                 .tool_tip_tip(crate::i18n::tip_with_shortcut("topbar.copy_image.tip", "Ctrl+Shift+C"))
                 .command(main_common::command(s.copy_image_enabled.local(), |m| m.copy_image())),
         )
@@ -316,8 +314,9 @@ fn top_bar(ctx: &Ctx) -> El<Border> {
                     .name("ShareMenu")
                     .automation_properties_name(crate::i18n::text("topbar.share"))
                     .content(action_content(vicons::SHARE_NODE, "topbar.share", true))
-                    .padding((10.0, 5.0))
-                    .corner_radius(4.0)
+                    .padding((10.0, 6.0))
+                    .corner_radius(6.0)
+                    .background(solid(TRANSPARENT))
                     .tool_tip_tip(crate::i18n::text("topbar.share.tip")),
                 share_flyout(ctx),
             ),

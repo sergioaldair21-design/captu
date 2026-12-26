@@ -1,7 +1,7 @@
 //! The bars along the bottom: the status bar with undo, redo and the zoom
 //! controls, the narration bar, and the video controls.
 
-use super::main_common::{bar, choice_box_mapped, command, one_way_toggle, rule, solid, time_text, Ctx, Tone, RED, WHITE};
+use super::main_common::{bar, choice_box_mapped, command, one_way_toggle, quiet_toggle, rule, solid, time_text, Ctx, Tone, RED, WHITE};
 use super::super::icons::vector as vicons;
 use crate::vm::MainViewModelSink;
 use rustolonia::{Border, Button, CheckBox, Dock, DockPanel, El, FontWeight, Orientation, Path, Signal, Slider, StackPanel, TextAlignment, TextBlock, ToggleButton, VerticalAlignment};
@@ -35,6 +35,8 @@ pub fn status_bar(ctx: &Ctx, zoom: ZoomView) -> El<Border> {
     let canvas = ctx.canvas_handle();
     let zoom_slider = Slider::el()
         .width(110.0)
+        // The template reserves tick space that would push the track off the bar's center.
+        .margin((0.0, -10.0))
         .minimum(ZOOM_MIN)
         .maximum(ZOOM_MAX)
         .vertical_alignment(VerticalAlignment::Center)
@@ -63,13 +65,16 @@ pub fn status_bar(ctx: &Ctx, zoom: ZoomView) -> El<Border> {
         .child(Button::el().content(crate::i18n::text("status.actual_size")).padding((8.0, 2.0)).min_height(0.0).font_size(12.0).background(solid(super::main_common::TRANSPARENT)).tool_tip_tip(crate::i18n::tip_with_shortcut("status.actual_size_tip", "Ctrl+0")).command(command(s.zoom_actual_enabled.local(), |m| m.zoom_actual())))
         .child(rule(theme, (6.0, 4.0)))
         .child(
-            ToggleButton::el()
-                .checked(s.show_tray.two_way())
-                .content(move || crate::i18n::t(if s.show_tray.get() { "status.hide_recent" } else { "status.show_recent" }))
-                .padding((8.0, 2.0))
-                .min_height(0.0)
-                .font_size(12.0)
-                .tool_tip_tip(crate::i18n::text("status.recent_tip")),
+            quiet_toggle(
+                theme,
+                s.show_tray.local(),
+                (8.0, 4.0),
+                ToggleButton::el().checked(s.show_tray.two_way()).tool_tip_tip(crate::i18n::text("status.recent_tip")),
+                TextBlock::el()
+                    .text(move || crate::i18n::t(if s.show_tray.get() { "status.hide_recent" } else { "status.show_recent" }))
+                    .font_size(12.0)
+                    .foreground(theme.brush(Tone::Text)),
+            ),
         );
     let history_icon = |path_data: &'static str| {
         Path::el()
@@ -89,8 +94,9 @@ pub fn status_bar(ctx: &Ctx, zoom: ZoomView) -> El<Border> {
         .child(bar(history_icon(vicons::REDO)).name("RedoButton").automation_properties_name(crate::i18n::text("menu.edit.redo")).tool_tip_tip(crate::i18n::tip_with_shortcut("status.redo_tip", "Ctrl+Y")).command(command(s.redo_enabled.local(), |m| m.redo())));
     Border::el()
         .dock_panel_dock(Dock::Bottom)
+        .height(36.0)
         .background(theme.brush(Tone::Panel))
-        .padding((6.0, 3.0))
+        .padding((8.0, 0.0))
         .border_brush(theme.brush(Tone::Border))
         .border_thickness((0.0, 1.0, 0.0, 0.0))
         .child(
@@ -139,7 +145,7 @@ pub fn video_bar(ctx: &Ctx) -> El<Border> {
         .child(CheckBox::el().content(crate::i18n::text("video.fade_out")).checked(s.gif_fade.two_way()).vertical_alignment(VerticalAlignment::Center))
         .child(CheckBox::el().content(crate::i18n::text("video.dither")).checked(s.gif_dither.two_way()).vertical_alignment(VerticalAlignment::Center))
         .child(TextBlock::el().text(crate::i18n::text("video.playback")).vertical_alignment(VerticalAlignment::Center).margin((12.0, 0.0, 0.0, 0.0)).foreground(theme.brush(Tone::Muted)))
-        .child(one_way_toggle(muted, || super::main_common::call(|m| m.toggle_mute())).content("🔇").tool_tip_tip(crate::i18n::text("video.mute_tip")))
+        .child(one_way_toggle(muted, || super::main_common::call(|m| m.toggle_mute())).content(Path::el().width(16.0).height(16.0).data(vicons::MUTE).stroke(move || Some(theme.get(Tone::Text))).stroke_thickness(1.4)).automation_properties_name(crate::i18n::text("video.mute_tip")).tool_tip_tip(crate::i18n::text("video.mute_tip")))
         .child(Slider::el().width(90.0).minimum(0.0).maximum(1.0).value(s.video_volume.two_way()).vertical_alignment(VerticalAlignment::Center).tool_tip_tip(crate::i18n::text("video.volume_tip")));
     let playback = StackPanel::el()
         .dock_panel_dock(Dock::Left)

@@ -634,6 +634,8 @@ fn register_hotkeys(hwnd: HWND, settings: &Settings) -> (String, Vec<String>) {
         "capture",
         &mut problems,
     );
+    #[cfg(windows)]
+    sys::set_win_shift_s_capture_key(primary.0, primary.1);
     let screen = settings
         .screen_key()
         .map(|key| configured_key(key, keys::SCREEN, "full-screen", &mut problems));

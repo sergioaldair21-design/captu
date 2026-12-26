@@ -185,6 +185,11 @@ pub fn tool_bar(ctx: &Ctx) -> El<Panel> {
         })
 }
 
+/// The active tool's icon and caption on its selection tint.
+fn active_ink(theme: super::main_common::Theme) -> u32 {
+    if theme.dark.get() && !cfg!(windows) { brand_foreground(theme) } else { brand_text(theme) }
+}
+
 /// A palette button's crisp 18×18 vector icon above its caption (hidden without labels).
 fn tool_content(
     sink: MainViewModelSink,
@@ -202,8 +207,8 @@ fn tool_content(
                 .height(18.0)
                 .data(path_data)
                 .stroke(move || {
-                    Some(if glyph_active() && theme.dark.get() {
-                        solid(brand_foreground(theme))
+                    Some(if glyph_active() {
+                        solid(active_ink(theme))
                     } else {
                         theme.get(Tone::Text)
                     })
@@ -218,17 +223,13 @@ fn tool_content(
         .child(
             TextBlock::el()
                 .text(caption)
-                .font_size(10.0)
+                .font_size(11.0)
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .text_trimming("CharacterEllipsis")
                 .visible(sink.tool_labels)
                 .foreground(move || {
                     if active() {
-                        if theme.dark.get() {
-                            solid(brand_foreground(theme))
-                        } else {
-                            theme.get(Tone::Text)
-                        }
+                        solid(active_ink(theme))
                     } else {
                         theme.get(Tone::Caption)
                     }
@@ -249,8 +250,8 @@ fn palette_button(sink: MainViewModelSink) -> El<Button> {
         .height(move || if sink.tool_labels.get() { LABELED_HEIGHT } else { 34.0 })
         .padding(0.0)
         .margin(2.0)
-        .corner_radius(4.0)
-        .border_thickness(1.0)
+        .corner_radius(8.0)
+        .border_thickness(0.0)
         .horizontal_content_alignment(HorizontalAlignment::Center)
         .vertical_content_alignment(VerticalAlignment::Center)
 }
@@ -269,7 +270,6 @@ fn tool_button(sink: MainViewModelSink, theme: super::main_common::Theme, index:
     let def = &TOOLS[index];
     let name = def.name;
     let active = move || sink.tool.with(|t| t == name);
-    let border_active = active;
     let button = palette_button(sink)
         .name(format!("Tool{}", name.replace(' ', "")))
         .tool_tip_tip(move || {
@@ -278,25 +278,10 @@ fn tool_button(sink: MainViewModelSink, theme: super::main_common::Theme, index:
         })
         .background(move || {
             if active() {
-                solid(if theme.dark.get() {
-                    if cfg!(windows) {
-                        crate::ui::dark_blue::SELECTION
-                    } else {
-                        brand_accent(theme)
-                    }
+                solid(if theme.dark.get() && !cfg!(windows) {
+                    brand_accent(theme)
                 } else {
                     brand_selection(theme)
-                })
-            } else {
-                solid(TRANSPARENT)
-            }
-        })
-        .border_brush(move || {
-            if border_active() {
-                solid(if theme.dark.get() && cfg!(windows) {
-                    brand_text(theme)
-                } else {
-                    brand_accent(theme)
                 })
             } else {
                 solid(TRANSPARENT)
@@ -326,7 +311,6 @@ fn more_button(scope: AppScope, sink: MainViewModelSink, theme: super::main_comm
         .automation_properties_name(crate::i18n::text("common.more"))
         .tool_tip_tip(crate::i18n::text("topbar.more.tip"))
         .background(solid(TRANSPARENT))
-        .border_brush(solid(TRANSPARENT))
         .content(tool_content(sink, theme, vicons::MORE, crate::i18n::text("common.more"), || false))
         .with_op(move |_, button| {
             struct OpenFlyout {
@@ -490,11 +474,10 @@ pub fn effects_panel(ctx: &Ctx) -> El<Border> {
             StackPanel::el()
                 .child(
                     TextBlock::el()
-                        .text(move || jiffshot_i18n::effect_group_name(crate::i18n::current(), &group_key).to_uppercase())
-                        .font_size(11.0)
-                        .font_weight(FontWeight::DemiBold)
-                        .foreground(theme.brush(Tone::Muted))
-                        .margin((0.0, 14.0, 0.0, 6.0)),
+                        .text(move || jiffshot_i18n::effect_group_name(crate::i18n::current(), &group_key).to_owned())
+                        .font_size(12.0)
+                        .foreground(theme.brush(Tone::Caption))
+                        .margin((0.0, 16.0, 0.0, 8.0)),
                 )
                 .child(WrapPanel::el().children_for(move || group.get().1, String::clone, |effect: Signal<String>| {
                     let name = effect.get_untracked();
