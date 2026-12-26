@@ -114,8 +114,21 @@ impl Session {
             return Ok(());
         }
         let (id, st) = (self.id, self.scene.state);
-        self.scene.title = api::text(id, api::TEXT_TITLE)?;
-        self.scene.size = api::text(id, api::TEXT_SIZE)?;
+        let next_title = api::text(id, api::TEXT_TITLE)?;
+        let next_size = api::text(id, api::TEXT_SIZE)?;
+        // Pointing at another window or panel shows the label again, so it
+        // can fade again with the new data.
+        if st.lit_kind != 0
+            && self.scene.fade_hold.is_some()
+            && !(next_title.is_empty() && next_size.is_empty())
+            && (next_title != self.scene.title || next_size != self.scene.size)
+        {
+            self.scene.label_hidden = 0.0;
+            self.scene.label_gen = self.scene.label_gen.wrapping_add(1);
+            self.scene.label_restart = true;
+        }
+        self.scene.title = next_title;
+        self.scene.size = next_size;
         // The hint follows the mode, which keys change mid-session (1–4 in video),
         // or briefly shows feedback such as "Copiado #RRGGBB".
         let next_hint = api::text(id, api::TEXT_HINT)?;
@@ -266,10 +279,15 @@ impl Host {
     fn draw(&mut self) -> std::result::Result<(), String> {
         let Some(session) = self.session.as_mut() else { return Ok(()) };
         session.refresh()?;
+        let restart = std::mem::take(&mut session.scene.label_restart)
+            .then(|| (session.id, session.scene.label_gen, session.scene.fade_hold));
         for window in &mut self.windows {
             if session.monitors.iter().any(|m| m.rect == window.rect) {
                 window.draw(&session.scene).map_err(|error| format!("{error:?}"))?;
             }
+        }
+        if let (Some((id, generation, Some(hold))), Some(scope)) = (restart, self.scope.as_ref()) {
+            spawn_fade(scope, id, hold, Fade::Label(generation));
         }
         Ok(())
     }
@@ -530,6 +548,9 @@ fn apply(json: &str) {
             scene: Scene::default(),
         };
         session.scene.help = api::text(id, api::TEXT_HELP)?.split('\n').map(str::to_owned).collect();
+        let prefs = jiffshot_workflow::settings::Settings::load();
+        session.scene.fade_hold = (prefs.hint_fade && prefs.hint_seconds.is_finite())
+            .then(|| Duration::from_secs_f32(prefs.hint_seconds.clamp(0.5, 60.0)));
         if session.input(api::REFRESH, cursor.0 as f64, cursor.1 as f64, 0, 0) {
             return Ok(None);
         }
@@ -578,7 +599,33 @@ fn apply(json: &str) {
         }
         show(id, cursor);
         // Keep the subtle hint briefly visible, then fade it out smoothly.
-        if let Ok(delay) = waiter.delay(std::time::Duration::from_millis(1800)) {
+        // The window label fades on its own schedule (see Host::draw).
+        let hold = HOST.with(|h| {
+            let host = h.try_borrow().ok()?;
+            host.session.as_ref().filter(|s| s.id == id)?.scene.fade_hold
+        });
+        if let Some(hold) = hold {
+            spawn_fade(&waiter, id, hold, Fade::Hint);
+        }
+    });
+    if started.is_err() {
+        show(id, cursor);
+    }
+}
+
+/// What a fade task dims: the bottom hint, or the window label of one
+/// generation (a newer generation stops it).
+#[derive(Clone, Copy)]
+enum Fade {
+    Hint,
+    Label(u64),
+}
+
+/// After hold, fades the overlay's hint or label out smoothly.
+fn spawn_fade(scope: &AppScope, id: u64, hold: Duration, which: Fade) {
+    let waiter = scope.clone();
+    let _ = scope.spawn(async move {
+        if let Ok(delay) = waiter.delay(hold) {
             let _ = delay.await;
         }
         const STEPS: usize = 12;
@@ -590,7 +637,16 @@ fn apply(json: &str) {
                 let Some(session) = host.session.as_mut().filter(|s| s.id == id && !s.done()) else {
                     return false;
                 };
-                session.scene.hint_hidden = step as f64 / STEPS as f64;
+                let progress = step as f64 / STEPS as f64;
+                match which {
+                    Fade::Hint => session.scene.hint_hidden = progress,
+                    Fade::Label(generation) => {
+                        if session.scene.label_gen != generation {
+                            return false;
+                        }
+                        session.scene.label_hidden = progress;
+                    }
+                }
                 let _ = host.draw();
                 true
             });
@@ -598,17 +654,13 @@ fn apply(json: &str) {
                 break;
             }
             if step < STEPS {
-                if let Ok(delay) = waiter.delay(std::time::Duration::from_millis(50)) {
+                if let Ok(delay) = waiter.delay(Duration::from_millis(50)) {
                     let _ = delay.await;
                 }
             }
         }
     });
-    if started.is_err() {
-        show(id, cursor);
-    }
 }
-
 /// Puts session `id`'s windows on screen, the one under the pointer with
 /// the keyboard.
 fn show(id: u64, cursor: (i32, i32)) {

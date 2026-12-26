@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Tilby skjermtegning under opptak",
   "prefs.sub.screen_draw": "Tillat direkte tegning på skjermen under videoopptak",
   "prefs.row.draw_fade": "Skjermtegning toner ut etter (s, 0 beholder dem)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Ton automatisk ut tegnede streker etter en angitt tid",
   "prefs.row.tray_icon": "Vis ikon i systemstatusfeltet",
   "prefs.sub.tray_icon": "Hold Captu tilgjengelig fra systemstatusfeltet",

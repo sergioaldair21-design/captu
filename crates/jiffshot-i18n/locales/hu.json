@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Képernyőrajzolás felajánlása felvétel közben",
   "prefs.sub.screen_draw": "Élő rajzolás és jelölés engedélyezése a képernyőn felvétel közben",
   "prefs.row.draw_fade": "Képernyőrajz halványodása ennyi idő után (mp, 0 = marad)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Az élő rajzok automatikus elhalványítása megadott idő után",
   "prefs.row.tray_icon": "Tálcaikon megjelenítése",
   "prefs.sub.tray_icon": "A Captu elérhető marad a rendszer értesítési területéről",

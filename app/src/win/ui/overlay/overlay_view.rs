@@ -49,6 +49,15 @@ pub struct Scene {
     pub hint: String,
     /// 0.0 shows the hint at a subtle opacity, 1.0 hides it completely.
     pub hint_hidden: f64,
+    /// Same scale as `hint_hidden`, for the window label; it starts over
+    /// whenever the selection moves to another window or panel.
+    pub label_hidden: f64,
+    /// Bumped on each restart so an older label fade stops.
+    pub label_gen: u64,
+    /// Set when the label should start fading afresh; taken by the host.
+    pub label_restart: bool,
+    /// How long the hint and label stay before fading; `None` keeps them.
+    pub fade_hold: Option<std::time::Duration>,
     pub help: Vec<String>,
     /// Video guide bounds and their native-pixel dimensions.
     pub guides: Vec<(Rect, (i32, i32))>,
@@ -829,7 +838,7 @@ impl Decor {
         let label_opacity = if is_manual_drag {
             1.0
         } else {
-            (0.55 * (1.0 - scene.hint_hidden)).clamp(0.0, 0.55)
+            (0.55 * (1.0 - scene.label_hidden)).clamp(0.0, 0.55)
         };
         self.label.set_opacity(label_opacity)?;
         self.label.set_visible(!(area.is_empty() && scene.title.is_empty()) && label_opacity > 0.01)?;

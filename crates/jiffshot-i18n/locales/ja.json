@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "録画中の画面描画を有効にする",
   "prefs.sub.screen_draw": "録画中に画面上へリアルタイムで手書き注釈を描画できるようにします",
   "prefs.row.draw_fade": "画面描画が消えるまでの時間 (秒、0 で保持)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "指定した時間が経過すると画面上の手書きインクを自動的にフェードアウトします",
   "prefs.row.tray_icon": "トレイアイコンを表示する",
   "prefs.sub.tray_icon": "システム通知領域から Captu にアクセスできるようにします",

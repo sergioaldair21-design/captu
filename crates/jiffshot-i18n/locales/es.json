@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Ofrecer dibujo en pantalla al grabar",
   "prefs.sub.screen_draw": "Permitir anotaciones en vivo en pantalla durante la grabación",
   "prefs.row.draw_fade": "Desvanecer trazos tras (s, 0 para conservarlos)",
+  "prefs.row.hint_fade": "Desvanecer el aviso y la etiqueta al capturar",
+  "prefs.row.hint_seconds": "El aviso se desvanece tras (s)",
   "prefs.sub.draw_fade": "Desvanecer automáticamente los trazos en vivo pasado un tiempo",
   "prefs.row.tray_icon": "Mostrar icono en la bandeja del sistema",
   "prefs.sub.tray_icon": "Mantener Captu accesible desde el área de notificaciones",

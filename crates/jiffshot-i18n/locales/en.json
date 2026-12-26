@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Offer Screen Draw while recording",
   "prefs.sub.screen_draw": "Allow live ink annotations on screen during recording",
   "prefs.row.draw_fade": "Screen Draw marks fade after (s, 0 keeps them)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Automatically fade live ink marks after a set duration",
   "prefs.row.tray_icon": "Show a tray icon",
   "prefs.sub.tray_icon": "Keep Captu accessible from the system notification area",

@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Schermtekenen aanbieden tijdens opnemen",
   "prefs.sub.screen_draw": "Live inktannotaties op het scherm toestaan tijdens een opname",
   "prefs.row.draw_fade": "Schermtekeningen vervagen na (s, 0 blijft staan)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Live inktstreken automatisch laten vervagen na een ingestelde tijd",
   "prefs.row.tray_icon": "Pictogram in systeemvak tonen",
   "prefs.sub.tray_icon": "Captu toegankelijk houden vanuit het systeemvak",

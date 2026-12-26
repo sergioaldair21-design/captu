@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Erbjud skärmritning under inspelning",
   "prefs.sub.screen_draw": "Tillåt anteckningar direkt på skärmen under inspelning",
   "prefs.row.draw_fade": "Skärmritning tonar bort efter (s, 0 behåller dem)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Tona automatiskt bort streck på skärmen efter en angiven tid",
   "prefs.row.tray_icon": "Visa ikon i meddelandefältet",
   "prefs.sub.tray_icon": "Håll Captu lättåtkomligt i systemets meddelandefält",

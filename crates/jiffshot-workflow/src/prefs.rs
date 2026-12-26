@@ -11,6 +11,8 @@ use serde_json::Value;
 const TRAY_CLICK_ROW: usize = 12;
 const DARK_TRAY_ICON_ROW: usize = if cfg!(windows) { TRAY_CLICK_ROW + 1 } else { TRAY_CLICK_ROW };
 const SWAP_TRAY_BUTTONS_ROW: usize = TRAY_CLICK_ROW + 2;
+/// The overlay hint's fade switch, then its seconds (after the tray rows).
+const HINT_FADE_ROW: usize = if cfg!(windows) { SWAP_TRAY_BUTTONS_ROW + 1 } else { DARK_TRAY_ICON_ROW + 1 };
 
 const AUDIO: [(&str, &str); 4] = [
     ("system", "prefs.audio.system"),
@@ -103,6 +105,16 @@ pub fn capture(s: &Settings, runs_at_startup: bool) -> Vec<Row> {
         check_row(jiffshot_i18n::t("prefs.row.swap_tray_buttons"), s.swap_tray_buttons)
             .with_id("swap_tray_buttons"),
     );
+    rows.push(check_row(jiffshot_i18n::t("prefs.row.hint_fade"), s.hint_fade).with_id("hint_fade"));
+    rows.push(
+        number(
+            jiffshot_i18n::t("prefs.row.hint_seconds"),
+            (s.hint_seconds.round() as i64).clamp(1, 60),
+            1,
+            60,
+        )
+        .with_id("hint_seconds"),
+    );
     rows
 }
 
@@ -129,6 +141,12 @@ pub fn apply_capture(s: &mut Settings, values: &[Value], runs_at_startup: bool) 
     }
     if let Some(swap) = values.get(SWAP_TRAY_BUTTONS_ROW).and_then(Value::as_bool) {
         s.swap_tray_buttons = swap;
+    }
+    if let Some(fade) = values.get(HINT_FADE_ROW).and_then(Value::as_bool) {
+        s.hint_fade = fade;
+    }
+    if values.get(HINT_FADE_ROW + 1).is_some() {
+        s.hint_seconds = clamp(HINT_FADE_ROW + 1, 1, 60) as f32;
     }
     (on(values, 0) != runs_at_startup).then(|| on(values, 0))
 }

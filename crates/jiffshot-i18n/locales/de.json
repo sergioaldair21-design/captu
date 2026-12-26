@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Bildschirmzeichnen während der Aufnahme anbieten",
   "prefs.sub.screen_draw": "Live-Freihandanmerkungen auf dem Bildschirm während der Aufnahme erlauben",
   "prefs.row.draw_fade": "Zeichnungen ausblenden nach (s, 0 = behalten)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Live-Markierungen nach einer festgelegten Dauer automatisch ausblenden",
   "prefs.row.tray_icon": "Symbol im Infobereich anzeigen",
   "prefs.sub.tray_icon": "Captu über den System-Infobereich zugänglich halten",

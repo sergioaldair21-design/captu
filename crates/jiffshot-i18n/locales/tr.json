@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Kayıt sırasında Ekran Çizimi sun",
   "prefs.sub.screen_draw": "Kayıt sırasında ekranda canlı çizim açıklamalarına izin ver",
   "prefs.row.draw_fade": "Ekran Çizimi izleri şu süreden sonra solsun (sn, 0 = kalır)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Belirli bir süreden sonra canlı çizimleri otomatik olarak soldur",
   "prefs.row.tray_icon": "Sistem tepsisi simgesi göster",
   "prefs.sub.tray_icon": "Captu'ı sistem bildirim alanından erişilebilir tut",

@@ -122,6 +122,13 @@ pub struct Settings {
     pub webcam_size: f32,
     /// Screen Draw marks fade after this many seconds (0: they stay).
     pub draw_fade_seconds: u32,
+    /// The capture overlay's hint and window label fade out after
+    /// `hint_seconds`; off keeps them on screen.
+    pub hint_fade: bool,
+    /// Seconds the capture overlay's hint and window label stay visible
+    /// before fading out. The label shows again, and fades again, each time
+    /// the selection moves to another window or panel.
+    pub hint_seconds: f32,
     /// Size of a fixed-size capture.
     pub fixed_size: (i32, i32),
     /// Size of a fixed-size recording.
@@ -256,6 +263,8 @@ impl Default for Settings {
             webcam_shape: "circle".to_owned(),
             webcam_size: 0.25,
             draw_fade_seconds: 3,
+            hint_fade: true,
+            hint_seconds: 2.0,
             fixed_size: (1280, 720),
             video_fixed_size: (1920, 1080),
             interval_seconds: 10,

@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Udostępniaj rysowanie po ekranie podczas nagrywania",
   "prefs.sub.screen_draw": "Pozwalaj na rysowanie adnotacji na żywo podczas nagrywania",
   "prefs.row.draw_fade": "Zanikanie rysunku ekranowego po (s, 0 = zachowaj)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Automatycznie wygaszaj rysunki na żywo po określonym czasie",
   "prefs.row.tray_icon": "Pokazuj ikonę w zasobniku systemowym",
   "prefs.sub.tray_icon": "Utrzymuj dostęp do Captu w obszarze powiadomień systemu",

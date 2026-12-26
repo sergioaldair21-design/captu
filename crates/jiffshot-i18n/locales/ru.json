@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Предлагать рисование на экране во время записи",
   "prefs.sub.screen_draw": "Разрешить рисование заметок прямо поверх экрана при записи",
   "prefs.row.draw_fade": "Затухание рисунка на экране через (с, 0 — не скрывать)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Автоматически скрывать нарисованные линии через заданное время",
   "prefs.row.tray_icon": "Показывать значок в области уведомлений",
   "prefs.sub.tray_icon": "Оставлять Captu доступным в системном трее",

@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Proposer le dessin à l’écran pendant l’enregistrement",
   "prefs.sub.screen_draw": "Autoriser les annotations en direct à l’écran pendant l’enregistrement",
   "prefs.row.draw_fade": "Effacement du dessin après (s, 0 pour conserver)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Estomper automatiquement les traits dessinés après une durée définie",
   "prefs.row.tray_icon": "Afficher une icône dans la zone de notification",
   "prefs.sub.tray_icon": "Garder Captu accessible depuis la zone de notification du système",

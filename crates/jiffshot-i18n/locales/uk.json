@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Дозволити малювання на екрані під час запису",
   "prefs.sub.screen_draw": "Дозволити нанесення нотаток просто на екрані під час запису",
   "prefs.row.draw_fade": "Зникнення штрихів через (с, 0 — не приховувати)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Автоматично прибирати намальовані на екрані штрихи через заданий час",
   "prefs.row.tray_icon": "Показувати значок у системному лотку",
   "prefs.sub.tray_icon": "Тримати Captu доступним в області сповіщень",

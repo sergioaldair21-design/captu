@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Nabídnout kreslení na obrazovku při nahrávání",
   "prefs.sub.screen_draw": "Povolit živé poznámky na obrazovce během nahrávání",
   "prefs.row.draw_fade": "Kresby na obrazovce zmizí po (s, 0 je ponechá)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Automaticky nechat živé tahy zmizet po nastavené době",
   "prefs.row.tray_icon": "Zobrazit ikonu v oznamovací oblasti",
   "prefs.sub.tray_icon": "Udržet Captu dostupný v oznamovací oblasti systému",

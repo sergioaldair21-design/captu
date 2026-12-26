@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "Offri disegno su schermo durante la registrazione",
   "prefs.sub.screen_draw": "Consenti annotazioni a mano libera in diretta sullo schermo mentre registri",
   "prefs.row.draw_fade": "Dissolvenza tratti dopo (s, 0 per mantenerli)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "Dissolvi automaticamente i tratti dal vivo dopo una durata impostata",
   "prefs.row.tray_icon": "Mostra icona nell’area di notifica",
   "prefs.sub.tray_icon": "Mantieni Captu accessibile dall’area di notifica di sistema",

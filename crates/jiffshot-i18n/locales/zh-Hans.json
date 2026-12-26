@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "录制时启用屏幕绘制",
   "prefs.sub.screen_draw": "允许在录制过程中直接在屏幕上实时手绘标注",
   "prefs.row.draw_fade": "屏幕绘制笔迹淡出时间 (秒，0 为保留)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "经过设定时间后自动淡出实时手绘笔迹",
   "prefs.row.tray_icon": "显示托盘图标",
   "prefs.sub.tray_icon": "在系统通知区域保持 Captu 可访问",

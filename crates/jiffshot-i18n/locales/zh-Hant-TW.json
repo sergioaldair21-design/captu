@@ -642,6 +642,8 @@
   "prefs.row.screen_draw": "錄影時提供螢幕繪圖",
   "prefs.sub.screen_draw": "允許在錄影期間直接在螢幕上即時手繪標註",
   "prefs.row.draw_fade": "螢幕繪圖筆跡淡出時間 (秒，0 為保留)",
+  "prefs.row.hint_fade": "Fade the capture hint and label",
+  "prefs.row.hint_seconds": "Hint and label fade after (s)",
   "prefs.sub.draw_fade": "經過設定時間後自動淡出即時手繪筆跡",
   "prefs.row.tray_icon": "顯示系統匣圖示",
   "prefs.sub.tray_icon": "在系統通知區域保留 Captu 存取圖示",
