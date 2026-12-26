@@ -1074,7 +1074,11 @@ pub(crate) fn run() -> rustolonia::Result<()> {
                 }),
                 select_in_editor: Box::new(|path| {
                     let path = path.to_path_buf();
-                    app::post(move |app| app.select_saved_capture(path));
+                    let preview = path.clone();
+                    app::post(move |app| {
+                        crate::ui::toast::remember_saved_capture(preview);
+                        app.select_saved_capture(path);
+                    });
                 }),
                 show_editor: Box::new(|| app::post(|app| app.show_editor())),
                 quit: Box::new(move || {

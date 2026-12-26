@@ -8,14 +8,14 @@
 //! again for each notice.
 
 use super::capture_view::parts::{self, post, rgb, Subscriptions, SIZE_TO_CONTENT};
-use super::dark_blue;
 use super::icons::vector as vicons;
-use super::theme_kit::{with_role, ButtonRole};
+use super::theme_kit::{surface_for, with_role, ButtonRole};
 use rustolonia::{
-    AppScope, Border, Brush, Button, Color, Dock, DockPanel, Effect, FontWeight, HorizontalAlignment, Orientation, Path, ReactiveScope, Result, Signal, StackPanel,
-    TextBlock, TextWrapping, VerticalAlignment, Window, WindowDecorations,
+    AppScope, Border, Brush, Button, Color, Dock, DockPanel, Effect, FontWeight, HorizontalAlignment, Image, NodeRef, Orientation, Path, ReactiveScope, Result, Signal, StackPanel,
+    Stretch, TextBlock, TextWrapping, VerticalAlignment, Window, WindowDecorations,
 };
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// How long a notice stays up.
@@ -43,12 +43,11 @@ impl ToastSeverity {
         }
     }
 
-    const fn color(self, dark: bool) -> Color {
+    fn color(self, dark: bool) -> Color {
         match (self, dark) {
             (ToastSeverity::Success, true) => rgb(0x3FB950),
             (ToastSeverity::Success, false) => rgb(0x1A7F37),
-            (ToastSeverity::Info, true) => rgb(dark_blue::windows_or(dark_blue::ACCENT_TEXT, 0x3D8BFF)),
-            (ToastSeverity::Info, false) => rgb(dark_blue::windows_or(0x0068C3, 0x2F5DA8)),
+            (ToastSeverity::Info, _) => Color::from(surface_for(dark).accent_text),
             (ToastSeverity::Warning, true) => rgb(0xF5A623),
             (ToastSeverity::Warning, false) => rgb(0xB54708),
             (ToastSeverity::Error, true) => rgb(0xF04438),
@@ -195,11 +194,28 @@ fn classify_toast(title: &str, text: &str, problem: bool) -> (ToastSeverity, Opt
     (severity, action)
 }
 
-/// Card, border, title and text colors: light, dark.
-const CARD: [Color; 2] = [rgb(0xFFFFFF), rgb(dark_blue::windows_or(dark_blue::TOAST, 0x2B2D31))];
-const EDGE: [Color; 2] = [rgb(0xD5D8DD), rgb(dark_blue::windows_or(dark_blue::STRONG_BORDER, 0x3A3C40))];
-const TITLE: [Color; 2] = [rgb(0x1F2328), rgb(dark_blue::windows_or(dark_blue::TEXT, 0xF2F3F5))];
-const TEXT: [Color; 2] = [rgb(0x4B5563), rgb(dark_blue::windows_or(dark_blue::SECONDARY_TEXT, 0xC8CACE))];
+fn is_capture_saved_title(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    lower.contains("capture saved")
+        || lower.contains("captura guardada")
+        || lower.contains("capture enregistr")
+}
+
+fn is_previewable_image(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+    ) && path.is_file()
+}
+
+/// Remembers the most recently saved capture so the save notification can show
+/// a compact clickable thumbnail that reveals the file in Explorer.
+pub(crate) fn remember_saved_capture(path: PathBuf) {
+    LAST_SAVED_CAPTURE.with(|slot| *slot.borrow_mut() = Some(path));
+}
 
 /// The toast window and what it shows. UI thread only.
 struct Toast {
@@ -209,6 +225,8 @@ struct Toast {
     text: Signal<String>,
     severity: Signal<ToastSeverity>,
     action: Signal<Option<ToastAction>>,
+    preview_path: Signal<Option<PathBuf>>,
+    preview_image: NodeRef<Image>,
     dark: Signal<bool>,
     /// Bumped for each notice, so that an older one's timer leaves it up.
     shown: u64,
@@ -221,7 +239,14 @@ struct Toast {
 }
 
 impl Toast {
+    fn clear_preview(&self) {
+        if let Some(img) = self.preview_image.get() {
+            let _ = img.set_source("");
+        }
+    }
+
     fn dispose(self) {
+        self.clear_preview();
         self.subs.clear();
         let _ = self.window.close();
         self.reactive.dispose();
@@ -230,6 +255,7 @@ impl Toast {
 
 thread_local! {
     static TOAST: RefCell<Option<Toast>> = const { RefCell::new(None) };
+    static LAST_SAVED_CAPTURE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 /// Starts following the main view model's signals. Called once, on the UI
@@ -256,20 +282,32 @@ fn show(scope: &AppScope, title: String, text: String, problem: bool) -> Result<
         let toast = build(scope)?;
         TOAST.with(|t| *t.borrow_mut() = Some(toast));
     }
-    let Some((window, signals, shown)) = TOAST.with(|t| {
+    let Some((window, signals, preview_image, shown)) = TOAST.with(|t| {
         t.borrow_mut().as_mut().map(|toast| {
             toast.shown += 1;
-            let signals = (toast.title, toast.text, toast.severity, toast.action, toast.dark);
-            (toast.window.clone(), signals, toast.shown)
+            let signals = (toast.title, toast.text, toast.severity, toast.action, toast.preview_path, toast.dark);
+            (toast.window.clone(), signals, toast.preview_image.clone(), toast.shown)
         })
     }) else {
         return Ok(());
     };
+    let preview = if !problem && is_capture_saved_title(&title) {
+        LAST_SAVED_CAPTURE
+            .with(|slot| slot.borrow().clone())
+            .filter(|p| is_previewable_image(p))
+    } else {
+        None
+    };
     let (severity, next_action) = classify_toast(&title, &text, problem);
     // Outside the borrow: the window reacts to them.
-    let (title_signal, text_signal, severity_signal, action_signal, dark) = signals;
+    let (title_signal, text_signal, severity_signal, action_signal, preview_signal, dark) = signals;
     window.set_title(format!("Captu: {title}"))?;
-    dark.set_if_changed(parts::dark_theme(scope));
+    dark.set_if_changed(super::theme_kit::active_theme().dark);
+    if let Some(img) = preview_image.get() {
+        let src = preview.as_ref().and_then(|p| p.to_str()).unwrap_or("");
+        let _ = img.set_source(src);
+    }
+    preview_signal.set_if_changed(preview);
     title_signal.set_if_changed(title);
     text_signal.set_if_changed(text);
     severity_signal.set_if_changed(severity);
@@ -361,18 +399,21 @@ fn hide() {
             {
                 toast.pending = false;
             }
+            toast.clear_preview();
             (
                 toast.scope.clone(),
                 toast.window.clone(),
                 toast.title,
                 toast.text,
                 toast.action,
+                toast.preview_path,
                 toast.shown,
             )
         })
     });
-    if let Some((scope, window, title, text, action, shown)) = hidden {
+    if let Some((scope, window, title, text, action, preview_path, shown)) = hidden {
         let _ = window.hide();
+        preview_path.set_if_changed(None);
         title.set_if_changed(String::new());
         text.set_if_changed(String::new());
         action.set_if_changed(None);
@@ -451,12 +492,116 @@ fn build(scope: &AppScope) -> Result<Toast> {
         let text = Signal::new(String::new());
         let severity = Signal::new(ToastSeverity::Info);
         let action: Signal<Option<ToastAction>> = Signal::new(None);
-        let dark = Signal::new(parts::dark_theme(scope));
-        let tone = move |colors: [Color; 2]| colors[usize::from(dark.get())];
+        let preview_path: Signal<Option<PathBuf>> = Signal::new(None);
+        let preview_image = NodeRef::new();
+        let dark = Signal::new(super::theme_kit::active_theme().dark);
+        let card_bg = move || Color::from(surface_for(dark.get()).panel);
+        let card_edge = move || Color::from(surface_for(dark.get()).strong_border);
+        let thumb_bg = move || Color::from(surface_for(dark.get()).window);
+        let thumb_edge = move || Color::from(surface_for(dark.get()).border);
+        let title_fg = move || Color::from(surface_for(dark.get()).text);
+        let text_fg = move || Color::from(surface_for(dark.get()).secondary_text);
         let severity_color = move || severity.get().color(dark.get());
         let severity_brush = move || Some(Brush::solid(severity.get().color(dark.get())));
         let resize_scope = scope.clone();
         let closing_scope = scope.clone();
+
+        let thumb_btn = parts::on_click(
+            Button::el()
+                .name("ToastPreviewButton")
+                .padding(0.0)
+                .border_thickness(0.0)
+                .corner_radius(8.0)
+                .background(parts::TRANSPARENT)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                .vertical_content_alignment(VerticalAlignment::Stretch)
+                .tool_tip_tip("Mostrar en el Explorador de archivos")
+                .content(
+                    Border::el()
+                        .height(124.0)
+                        .corner_radius(8.0)
+                        .clip_to_bounds(true)
+                        .background(thumb_bg)
+                        .border_brush(thumb_edge)
+                        .border_thickness(1.0)
+                        .child(
+                            Image::el()
+                                .node_ref(preview_image.clone())
+                                .stretch(Stretch::Uniform),
+                        ),
+                ),
+            &subs,
+            move |_| {
+                if let Some(path) = preview_path.get_untracked() {
+                    hide();
+                    if let Err(error) = crate::winutil::reveal(&path) {
+                        eprintln!("toast reveal: {error}");
+                    }
+                }
+            },
+        );
+
+        let preview_open_editor = parts::on_click(
+            with_role(
+                Button::el()
+                    .name("ToastPreviewEditorButton")
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Center)
+                    .content(TextBlock::el().text(jiffshot_i18n::t("toast.action.open_editor"))),
+                dark,
+                ButtonRole::Compact,
+            ),
+            &subs,
+            move |_| {
+                let path = preview_path.get_untracked();
+                hide();
+                crate::app::post(move |app| match path {
+                    Some(path) => app.incoming(path),
+                    None => app.show_editor(),
+                });
+            },
+        );
+
+        let preview_close = parts::on_click(
+            Button::el()
+                .name("ToastPreviewDismissButton")
+                .dock_panel_dock(Dock::Right)
+                .width(28.0)
+                .height(28.0)
+                .min_width(28.0)
+                .min_height(28.0)
+                .padding(0.0)
+                .corner_radius(6.0)
+                .margin((6.0, 0.0, 0.0, 0.0))
+                .background(parts::TRANSPARENT)
+                .vertical_alignment(VerticalAlignment::Center)
+                .horizontal_content_alignment(HorizontalAlignment::Center)
+                .vertical_content_alignment(VerticalAlignment::Center)
+                .tool_tip_tip("Cerrar")
+                .content(
+                    Path::el()
+                        .width(10.0)
+                        .height(10.0)
+                        .data(vicons::CLOSE)
+                        .stroke(move || Some(Brush::solid(text_fg())))
+                        .stroke_thickness(1.5),
+                ),
+            &subs,
+            |_| hide(),
+        );
+
+        let preview_body = StackPanel::el()
+            .width(236.0)
+            .spacing(8.0)
+            .margin(10.0)
+            .visible(move || preview_path.with(Option::is_some))
+            .child(thumb_btn)
+            .child(
+                DockPanel::el()
+                    .child(preview_close)
+                    .child(preview_open_editor),
+            );
 
         let action_btn = parts::on_click(
             with_role(
@@ -498,7 +643,7 @@ fn build(scope: &AppScope) -> Result<Toast> {
                         .width(10.0)
                         .height(10.0)
                         .data(vicons::CLOSE)
-                        .stroke(move || Some(Brush::solid(tone(TEXT))))
+                        .stroke(move || Some(Brush::solid(text_fg())))
                         .stroke_thickness(1.5),
                 ),
             &subs,
@@ -522,6 +667,41 @@ fn build(scope: &AppScope) -> Result<Toast> {
                     .vertical_alignment(VerticalAlignment::Center),
             );
 
+        let standard_body = DockPanel::el()
+            .visible(move || preview_path.with(Option::is_none))
+            .child(
+                Border::el()
+                    .width(4.0)
+                    .background(severity_color)
+                    .corner_radius((12.0, 0.0, 0.0, 12.0))
+                    .dock_panel_dock(Dock::Left),
+            )
+            .child(severity_icon)
+            .child(
+                StackPanel::el()
+                    .orientation(Orientation::Horizontal)
+                    .dock_panel_dock(Dock::Right)
+                    .margin((0.0, 10.0, 10.0, 10.0))
+                    .child(action_btn)
+                    .child(close_btn),
+            )
+            .child(
+                StackPanel::el()
+                    .margin((10.0, 10.0, 8.0, 12.0))
+                    .spacing(3.0)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .child(TextBlock::el().text(title).font_weight(FontWeight::DemiBold).font_size(13.0).foreground(title_fg))
+                    .child(
+                        TextBlock::el()
+                            .text(text)
+                            .font_size(12.0)
+                            .text_wrapping(TextWrapping::Wrap)
+                            .max_width(320.0)
+                            .visible(move || text.with(|t| !t.is_empty()))
+                            .foreground(text_fg),
+                    ),
+            );
+
         let window = Window::el()
             .title("Captu")
             .window_decorations(WindowDecorations::None)
@@ -533,48 +713,22 @@ fn build(scope: &AppScope) -> Result<Toast> {
             .background(parts::TRANSPARENT)
             .content(
                 Border::el()
-                    .background(move || tone(CARD))
-                    .border_brush(move || tone(EDGE))
+                    .background(card_bg)
+                    .border_brush(card_edge)
                     .border_thickness(1.0)
-                    .corner_radius(8.0)
+                    .corner_radius(12.0)
                     .child(
-                        DockPanel::el()
-                            .child(
-                                Border::el()
-                                    .width(4.0)
-                                    .background(severity_color)
-                                    .corner_radius((8.0, 0.0, 0.0, 8.0))
-                                    .dock_panel_dock(Dock::Left),
-                            )
-                            .child(severity_icon)
-                            .child(
-                                StackPanel::el()
-                                    .orientation(Orientation::Horizontal)
-                                    .dock_panel_dock(Dock::Right)
-                                    .margin((0.0, 10.0, 10.0, 10.0))
-                                    .child(action_btn)
-                                    .child(close_btn),
-                            )
-                            .child(
-                                StackPanel::el()
-                                    .margin((10.0, 10.0, 8.0, 12.0))
-                                    .spacing(3.0)
-                                    .vertical_alignment(VerticalAlignment::Center)
-                                    .child(TextBlock::el().text(title).font_weight(FontWeight::DemiBold).font_size(13.0).foreground(move || tone(TITLE)))
-                                    .child(
-                                        TextBlock::el()
-                                            .text(text)
-                                            .font_size(12.0)
-                                            .text_wrapping(TextWrapping::Wrap)
-                                            .max_width(320.0)
-                                            .visible(move || text.with(|t| !t.is_empty()))
-                                            .foreground(move || tone(TEXT)),
-                                    ),
-                            ),
+                        StackPanel::el()
+                            .child(preview_body)
+                            .child(standard_body),
                     ),
             )
             .build(scope)?;
-        subs.keep(window.subscribe_tapped(|_| hide())?);
+        subs.keep(window.subscribe_tapped(move |_| {
+            if preview_path.get_untracked().is_none() {
+                hide();
+            }
+        })?);
         // A longer notice replacing a shorter one keeps the corner.
         subs.keep(window.subscribe_size_changed(move |_| {
             if let Some(window) = TOAST.with(|t| t.borrow().as_ref().and_then(|toast| {
@@ -601,9 +755,9 @@ fn build(scope: &AppScope) -> Result<Toast> {
         })?);
         scope.set_transparent(&window, true)?;
         scope.set_topmost(&window, true)?;
-        Ok((window, title, text, severity, action, dark))
+        Ok((window, title, text, severity, action, preview_path, preview_image, dark))
     });
-    let (window, title, text, severity, action, dark) = match built {
+    let (window, title, text, severity, action, preview_path, preview_image, dark) = match built {
         Ok(built) => built,
         Err(error) => {
             subs.clear();
@@ -618,6 +772,8 @@ fn build(scope: &AppScope) -> Result<Toast> {
         text,
         severity,
         action,
+        preview_path,
+        preview_image,
         dark,
         shown: 0,
         subs,
