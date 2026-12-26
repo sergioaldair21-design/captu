@@ -329,15 +329,31 @@ impl Host {
                 match p.kind {
                     PointerKind::Pressed if p.button == MouseButton::Right => (api::CANCEL, x, y, 0, 0),
                     PointerKind::Pressed if p.button == MouseButton::Left => (api::PRESS, x, y, 0, mods),
-                    PointerKind::Moved => (api::MOVE, x, y, 0, mods),
+                    PointerKind::Moved => {
+                        // Move the GPU-composited dotted guides synchronously in this
+                        // pointer event so they track the cursor with zero frame lag.
+                        let _ = window.place_crosshair(x.round() as i32, y.round() as i32, !session.scene.hide_crosshair);
+                        (api::MOVE, x, y, 0, mods)
+                    }
                     PointerKind::Released if p.button == MouseButton::Left => (api::RELEASE, x, y, 0, mods),
-                    PointerKind::Wheel if p.delta_y != 0.0 => (api::WHEEL, x, y, if p.delta_y > 0.0 { 120 } else { -120 }, 0),
+                    PointerKind::Wheel if p.delta_y != 0.0 => {
+                        let step = if p.delta_y > 0.0 { 1 } else { -1 };
+                        session.scene.zoom_offset = (session.scene.zoom_offset + step)
+                            .clamp(overlay_view::MAGNIFIER_ZOOM_MIN, overlay_view::MAGNIFIER_ZOOM_MAX);
+                        schedule_redraw(self.scope.as_ref());
+                        return (true, false);
+                    }
                     PointerKind::Pressed | PointerKind::Released => return (true, false),
                     _ => return (false, false),
                 }
             }
             // Keys go to the window that has the focus, at the pointer.
             SurfaceInput::Key { down, key, modifiers, .. } => {
+                if *down && matches!(key, Some(rustolonia::Key::G)) {
+                    session.scene.hide_crosshair = !session.scene.hide_crosshair;
+                    let [cx, cy] = session.scene.state.cursor;
+                    let _ = window.place_crosshair(cx, cy, !session.scene.hide_crosshair);
+                }
                 let vk = if *down { api::virtual_key(*key) } else { 0 };
                 let [cx, cy] = session.scene.state.cursor;
                 (

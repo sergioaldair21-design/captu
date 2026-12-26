@@ -271,8 +271,8 @@ fn hint(mode: Mode) -> &'static str {
             }
         }
         Mode::VideoFixed(..) => "Move pointer or use arrows; click or press Enter to record  ·  1–4: change size; same key: freeform  ·  Esc: cancel",
-        Mode::Normal => "Click a window or drag a region  ·  Wheel: parent / child  ·  F: screen  ·  A: all screens  ·  F1: help  ·  Esc: cancel",
-        Mode::Window => "Clic: ventana o panel  ·  C: copiar color  ·  Rueda: padre  ·  Arrastrar: región  ·  F: pantalla  ·  Esc: salir",
+        Mode::Normal => "Clic: ventana o arrastrar  ·  Rueda: zoom lupa  ·  G: guías  ·  C: copiar color  ·  F: pantalla  ·  Esc: salir",
+        Mode::Window => "Clic: ventana o panel  ·  Rueda: zoom lupa  ·  G: guías  ·  C: copiar color  ·  F: pantalla  ·  Esc: salir",
     }
 }
 
