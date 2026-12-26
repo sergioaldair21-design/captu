@@ -15,7 +15,7 @@ use serde_json::Value;
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
-pub const THEMES: [&str; 3] = ["Dark", "Light", "System"];
+pub const THEMES: [&str; 5] = ["Dark", "Light", "System", "Graphite", "Carbon"];
 #[cfg(windows)]
 pub(crate) const TASKBAR_OPTION: &str = "Show Capture and Editor separately in the taskbar";
 /// Export formats: label key, extension ("" for the one used last).
@@ -198,7 +198,7 @@ fn apply_editor(app: &mut App, editor: &[Value], library: &[Value]) -> bool {
     let mut updated = app.settings.clone();
     let mut changes = serde_json::Map::new();
     if !editor.is_empty() {
-        let theme = THEMES[(editor[0].as_u64().unwrap_or(0) as usize).min(2)];
+        let theme = THEMES[(editor[0].as_u64().unwrap_or(0) as usize).min(THEMES.len() - 1)];
         if updated.theme.as_deref().unwrap_or(crate::settings::DEFAULT_THEME) != theme {
             updated.theme = Some(theme.to_owned());
             changes.insert("theme".into(), Value::String(theme.to_owned()));
@@ -261,7 +261,7 @@ fn apply_editor(app: &mut App, editor: &[Value], library: &[Value]) -> bool {
 #[cfg(windows)]
 fn apply_editor(app: &mut App, editor: &[Value], library: &[Value]) {
     if !editor.is_empty() {
-        let theme = THEMES[(editor[0].as_u64().unwrap_or(0) as usize).min(2)];
+        let theme = THEMES[(editor[0].as_u64().unwrap_or(0) as usize).min(THEMES.len() - 1)];
         if app.settings.theme.as_deref().unwrap_or(crate::settings::DEFAULT_THEME) != theme {
             app.run(&format!("theme:{theme}"));
         }

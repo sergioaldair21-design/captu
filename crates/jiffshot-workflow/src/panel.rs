@@ -213,26 +213,38 @@ fn timing(s: &Settings) -> &str {
 }
 
 pub fn switch_label(s: &Settings, switch: Switch) -> String {
+    let lang = jiffshot_i18n::language();
     match switch {
-        Switch::Preview => "Preview in Editor".into(),
-        Switch::Clipboard => "Copy to Clipboard".into(),
-        Switch::Cursor | Switch::RecordCursor => "Capture Cursor".into(),
-        Switch::Delay if !switch_on(s, switch) => "Time Delay".into(),
+        Switch::Preview => jiffshot_i18n::t_for(lang, "capture.menu.preview_in_editor").into(),
+        Switch::Clipboard => jiffshot_i18n::t_for(lang, "capture.menu.copy_to_clipboard").into(),
+        Switch::Cursor | Switch::RecordCursor => {
+            jiffshot_i18n::t_for(lang, "capture.menu.capture_cursor").into()
+        }
+        Switch::Delay if !switch_on(s, switch) => {
+            jiffshot_i18n::t_for(lang, "capture.menu.time_delay").into()
+        }
         Switch::Delay => match timing(s) {
-            "interval" => format!("Interval ({} s)", s.interval_seconds.max(1)),
-            "schedule" => format!(
-                "Schedule ({})",
-                s.schedule
+            "interval" => {
+                let secs = s.interval_seconds.max(1).to_string();
+                jiffshot_i18n::tf_for(lang, "capture.menu.interval_secs", &[("seconds", &secs)])
+            }
+            "schedule" => {
+                let at = s
+                    .schedule
                     .as_deref()
                     .or(s.schedule_default.as_deref())
-                    .unwrap_or("09:00")
-            ),
-            _ => format!("Time Delay ({} s)", s.delay_seconds),
+                    .unwrap_or("09:00");
+                jiffshot_i18n::tf_for(lang, "capture.menu.schedule_at", &[("time", at)])
+            }
+            _ => {
+                let secs = s.delay_seconds.to_string();
+                jiffshot_i18n::tf_for(lang, "capture.menu.time_delay_secs", &[("seconds", &secs)])
+            }
         },
-        Switch::Webcam => "Webcam".into(),
-        Switch::Microphone => "Microphone".into(),
-        Switch::SystemAudio => "System Audio".into(),
-        Switch::ScreenDraw => "Screen Draw".into(),
+        Switch::Webcam => jiffshot_i18n::t_for(lang, "capture.menu.webcam").into(),
+        Switch::Microphone => jiffshot_i18n::t_for(lang, "capture.menu.microphone").into(),
+        Switch::SystemAudio => jiffshot_i18n::t_for(lang, "capture.menu.system_audio").into(),
+        Switch::ScreenDraw => jiffshot_i18n::t_for(lang, "capture.menu.screen_draw").into(),
     }
 }
 
@@ -1004,6 +1016,7 @@ pub fn scoped_items(scope: &str, items: Vec<MenuItem>) -> Vec<MenuItem> {
 /// The merged Capture window's own menus ("area", "send", "more"), scoped
 /// like `unified_view`'s ids.
 pub fn unified_menu(s: &Settings, which: &str) -> Option<Vec<MenuItem>> {
+    let lang = jiffshot_i18n::language();
     let header = |label: &str| MenuItem { enabled: false, ..item("", label) };
     let for_tab = |tab: usize| {
         let mut s = s.clone();
@@ -1013,10 +1026,12 @@ pub fn unified_menu(s: &Settings, which: &str) -> Option<Vec<MenuItem>> {
     let items = match which {
         "area" => {
             let shared = video_area_for_image(s);
-            let mut items: Vec<MenuItem> =
-                VIDEO_SELECTIONS.iter().map(|(l, v)| check(format!("area:{v}"), *l, shared == Some(*v))).collect();
+            let mut items: Vec<MenuItem> = VIDEO_SELECTIONS
+                .iter()
+                .map(|(l, v)| check(format!("area:{v}"), selection_label(l), shared == Some(*v)))
+                .collect();
             items.push(separator());
-            items.push(header("Images only"));
+            items.push(header(jiffshot_i18n::t_for(lang, "capture.menu.images_only")));
             let mut only = menu(&for_tab(1), "selection");
             only.retain(|i| !matches!(i.id.as_str(), "sel:image" | "sel:window" | "sel:fullscreen"));
             items.extend(scoped_items("image", only));
@@ -1025,25 +1040,33 @@ pub fn unified_menu(s: &Settings, which: &str) -> Option<Vec<MenuItem>> {
         "send" if s.capture_window.tab == 1 => scoped_items("image", menu(&for_tab(1), "share")),
         "send" if s.capture_window.tab == 2 => scoped_items("video", menu(&for_tab(2), "share")),
         "send" => {
-            let mut items = vec![header("Images")];
+            let mut items = vec![header(jiffshot_i18n::t_for(lang, "capture.menu.images_header"))];
             items.extend(scoped_items("image", menu(&for_tab(1), "share")));
             items.push(separator());
-            items.push(header("Videos"));
+            items.push(header(jiffshot_i18n::t_for(lang, "capture.menu.videos_header")));
             items.extend(scoped_items("video", menu(&for_tab(2), "share")));
             items
         }
         "more" => vec![
-            check("switch:preview", "Preview in Editor", s.open_in_editor),
+            check(
+                "switch:preview",
+                jiffshot_i18n::t_for(lang, "capture.menu.preview_in_editor"),
+                s.open_in_editor,
+            ),
             check("image:switch:delay", switch_label(s, Switch::Delay), switch_on(s, Switch::Delay)),
-            item("image:panel:delay", "Image timing…"),
+            item("image:panel:delay", jiffshot_i18n::t_for(lang, "capture.menu.image_timing")),
             separator(),
-            check("video:switch:draw", "Screen Draw while recording", s.screen_draw),
+            check(
+                "video:switch:draw",
+                jiffshot_i18n::t_for(lang, "capture.menu.screen_draw_recording"),
+                s.screen_draw,
+            ),
             separator(),
-            item("video:panel:selection", "Recording settings…"),
-            item("video:panel:microphone", "Microphone settings…"),
-            item("video:panel:webcam", "Webcam settings…"),
-            item("video:panel:cursor", "Cursor settings…"),
-            item("video:panel:draw", "Screen Draw settings…"),
+            item("video:panel:selection", jiffshot_i18n::t_for(lang, "capture.menu.recording_settings")),
+            item("video:panel:microphone", jiffshot_i18n::t_for(lang, "capture.menu.microphone_settings")),
+            item("video:panel:webcam", jiffshot_i18n::t_for(lang, "capture.menu.webcam_settings")),
+            item("video:panel:cursor", jiffshot_i18n::t_for(lang, "capture.menu.cursor_settings")),
+            item("video:panel:draw", jiffshot_i18n::t_for(lang, "capture.menu.screen_draw_settings")),
         ],
         _ => return None,
     };
@@ -1399,7 +1422,7 @@ pub fn panel(s: &Settings, id: &str, runs_at_startup: bool, capture_key: &str) -
                 check_row("Set position", s.capture_window.fixed_at.is_some()),
                 coordinate_number("X", x as i64),
                 coordinate_number("Y", y as i64),
-                check_row("Keep the pointer as a movable object", s.cursor_as_object),
+                check_row(jiffshot_i18n::t("prefs.row.cursor_object"), s.cursor_as_object),
             ];
             #[cfg(target_os = "macos")]
             let rows = {
@@ -1464,7 +1487,7 @@ pub fn panel(s: &Settings, id: &str, runs_at_startup: bool, capture_key: &str) -
             id,
             "Selection options",
             vec![check_row(
-                "Keep the pointer as a movable object",
+                jiffshot_i18n::t("prefs.row.cursor_object"),
                 s.cursor_as_object,
             )],
         ),

@@ -1283,6 +1283,12 @@ impl App {
             sink.add_template_themes(t.name)?;
         }
         self.sink = Some(sink);
+        let theme = self
+            .settings
+            .theme
+            .clone()
+            .unwrap_or_else(|| crate::settings::DEFAULT_THEME.to_owned());
+        self.put_str("Theme", &theme, |k, v| k.set_theme(v));
         if let Some(path) = self.opening.take() {
             self.open_path(&path);
         } else {
@@ -3769,6 +3775,7 @@ impl App {
             // Editor Preferences.
             "theme" if crate::desktop_theme::is_supported_theme(arg) => {
                 self.settings.set_theme(arg);
+                self.put_str("Theme", arg, |k, v| k.set_theme(v));
             }
             "language" => {
                 let pref = jiffshot_i18n::LanguagePreference::parse(Some(arg));
@@ -4399,6 +4406,7 @@ impl App {
             .unwrap_or(crate::settings::DEFAULT_THEME);
         let next = crate::desktop_theme::next_theme(current);
         self.settings.set_theme(next);
+        self.put_str("Theme", next, |k, v| k.set_theme(v));
         self.set_status(format!("Theme: {next}"));
     }
 

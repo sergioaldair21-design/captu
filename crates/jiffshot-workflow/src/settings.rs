@@ -271,7 +271,7 @@ impl Default for Settings {
             interval_skip_identical: true,
             record_cursor: true,
             screen_draw: true,
-            cursor_as_object: true,
+            cursor_as_object: false,
             capture_effects: Vec::new(),
             presets: vec![
                 Preset {

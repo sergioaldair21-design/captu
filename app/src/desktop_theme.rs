@@ -9,6 +9,10 @@ use crate::ui::dark_blue;
 
 /// Built-in dark color theme preference.
 pub const THEME_DARK: &str = "Dark";
+/// Neutral graphite dark theme without blue tint.
+pub const THEME_GRAPHITE: &str = "Graphite";
+/// Pure dark monochromatic carbon theme.
+pub const THEME_CARBON: &str = "Carbon";
 /// Built-in light color theme preference.
 pub const THEME_LIGHT: &str = "Light";
 /// Follow the operating system / desktop portal theme preference.
@@ -23,12 +27,15 @@ pub fn is_supported_theme(theme: &str) -> bool {
     {
         matches!(
             theme,
-            THEME_DARK | THEME_LIGHT | THEME_SYSTEM | THEME_OMARCHY
+            THEME_DARK | THEME_LIGHT | THEME_SYSTEM | THEME_GRAPHITE | THEME_CARBON | THEME_OMARCHY
         )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        matches!(theme, THEME_DARK | THEME_LIGHT | THEME_SYSTEM)
+        matches!(
+            theme,
+            THEME_DARK | THEME_LIGHT | THEME_SYSTEM | THEME_GRAPHITE | THEME_CARBON
+        )
     }
 }
 
@@ -360,6 +367,62 @@ impl Surface {
         }
     }
 
+    /// Neutral graphite dark palette without blue cast.
+    #[must_use]
+    pub const fn graphite() -> Self {
+        Self {
+            window: 0xFF141416,
+            panel: 0xFF1B1C1F,
+            tray: 0xFF0E0F11,
+            card: 0xFF222327,
+            hover: 0xFF2C2E33,
+            pressed: 0xFF17181B,
+            border: 0xFF2B2D32,
+            divider: 0xFF25272B,
+            input_border: 0xFF383B42,
+            strong_border: 0xFF4C505A,
+            text: 0xFFF4F4F6,
+            secondary_text: 0xFFC6C8CE,
+            caption: 0xFFB8BAC2,
+            muted_text: 0xFF93969F,
+            accent: 0xFFC93B26,
+            accent_hover: 0xFFD94A34,
+            accent_pressed: 0xFFAE301D,
+            accent_text: 0xFFFF8370,
+            accent_foreground: 0xFFFFFFFF,
+            selection: 0xFF33201E,
+            backdrop: 0xFF222327,
+        }
+    }
+
+    /// Pure dark monochromatic carbon palette.
+    #[must_use]
+    pub const fn carbon() -> Self {
+        Self {
+            window: 0xFF0E0E10,
+            panel: 0xFF161619,
+            tray: 0xFF09090B,
+            card: 0xFF1E1E22,
+            hover: 0xFF28282E,
+            pressed: 0xFF121215,
+            border: 0xFF27272D,
+            divider: 0xFF212126,
+            input_border: 0xFF35353D,
+            strong_border: 0xFF4A4A55,
+            text: 0xFFFAFAFA,
+            secondary_text: 0xFFC8C8CF,
+            caption: 0xFFBCBCC4,
+            muted_text: 0xFF94949E,
+            accent: 0xFFE4E4E7,
+            accent_hover: 0xFFFFFFFF,
+            accent_pressed: 0xFFC9C9D0,
+            accent_text: 0xFFFAFAFA,
+            accent_foreground: 0xFF111113,
+            selection: 0xFF2A2A31,
+            backdrop: 0xFF1E1E22,
+        }
+    }
+
     /// Standard dark or light surface tinted with a desktop portal `accent` color.
     #[must_use]
     pub fn with_accent(dark: bool, accent: Rgb) -> Self {
@@ -614,6 +677,18 @@ pub fn resolve_theme(
             variant: RequestedVariant::Dark,
             custom_palette: false,
             surface: Surface::for_theme(true),
+        },
+        THEME_GRAPHITE => ResolvedTheme {
+            dark: true,
+            variant: RequestedVariant::Dark,
+            custom_palette: true,
+            surface: Surface::graphite(),
+        },
+        THEME_CARBON => ResolvedTheme {
+            dark: true,
+            variant: RequestedVariant::Dark,
+            custom_palette: true,
+            surface: Surface::carbon(),
         },
         THEME_OMARCHY => {
             if let Some(palette) = omarchy {
@@ -1333,6 +1408,33 @@ foreground = "#a9b1d6"
         {
             assert!(!is_supported_theme(THEME_OMARCHY));
             assert_eq!(next_theme(THEME_SYSTEM), THEME_DARK);
+        }
+    }
+
+    #[test]
+    fn graphite_and_carbon_palettes_resolve_with_readable_contrast() {
+        let portal = PortalAppearance::default();
+        for (name, expected) in [
+            (THEME_GRAPHITE, Surface::graphite()),
+            (THEME_CARBON, Surface::carbon()),
+        ] {
+            assert!(is_supported_theme(name), "{name} should be supported");
+            let resolved = resolve_theme(name, portal, None, false);
+            assert!(resolved.dark);
+            assert!(resolved.custom_palette);
+            assert_eq!(resolved.variant, RequestedVariant::Dark);
+            assert_eq!(resolved.surface, expected);
+            for (pair, fg, bg) in [
+                ("text/window", expected.text, expected.window),
+                ("text/card", expected.text, expected.card),
+                ("muted/card", expected.muted_text, expected.card),
+                ("accent_text/card", expected.accent_text, expected.card),
+                ("accent_fg/accent", expected.accent_foreground, expected.accent),
+                ("accent_text/selection", expected.accent_text, expected.selection),
+            ] {
+                let ratio = contrast_ratio(Rgb::from_argb(fg), Rgb::from_argb(bg));
+                assert!(ratio >= 4.5, "{name} {pair} contrast {ratio:.2} < 4.5");
+            }
         }
     }
 }

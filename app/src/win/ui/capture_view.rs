@@ -48,6 +48,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy)]
 struct Palette {
     back: Color,
+    chrome: Color,
     card: Color,
     track: Color,
     edge: Color,
@@ -62,6 +63,7 @@ struct Palette {
 
 const LIGHT: Palette = Palette {
     back: parts::rgb(0xF3F3F3),
+    chrome: parts::rgb(0xF3F3F3),
     card: parts::rgb(0xFFFFFF),
     track: parts::rgb(0xE0E0E0),
     edge: parts::rgb(0xE0E0E0),
@@ -76,6 +78,7 @@ const LIGHT: Palette = Palette {
 
 const DARK: Palette = Palette {
     back: parts::rgb(dark_blue::windows_or(dark_blue::WINDOW, 0x1F2023)),
+    chrome: parts::rgb(dark_blue::windows_or(dark_blue::CHROME, 0x18191C)),
     card: parts::rgb(dark_blue::windows_or(dark_blue::PANEL, 0x2B2D31)),
     track: parts::rgb(dark_blue::windows_or(dark_blue::HOVER, 0x3A3C40)),
     edge: parts::rgb(dark_blue::windows_or(dark_blue::BORDER, 0x3A3C40)),
@@ -117,6 +120,7 @@ fn palette(dark: Signal<bool>) -> Palette {
         let s = resolved.surface;
         return Palette {
             back: Color::from(s.window),
+            chrome: Color::from(s.tray),
             card: Color::from(s.panel),
             track: Color::from(s.hover),
             edge: Color::from(s.border),
@@ -562,7 +566,7 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
     #[cfg(windows)]
     let title_bar = Grid::el()
         .column_definitions(format!("{},*,{},{}", caption::MENU_WIDTH, caption::BUTTON_WIDTH, caption::BUTTON_WIDTH))
-        .background(move || if dark.get() { parts::rgb(dark_blue::CHROME) } else { palette(dark).back })
+        .background(move || palette(dark).chrome)
         .child(
             Grid::el()
                 .column_definitions("Auto,Auto")
@@ -613,7 +617,7 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
             .text_alignment(TextAlignment::Center)
             .horizontal_alignment(HorizontalAlignment::Center)
             .text_wrapping(TextWrapping::Wrap)
-            .width(92.0)
+            .width(98.0)
             .font_size(17.0)
             .font_weight(FontWeight::DemiBold)
             .foreground(WHITE);
@@ -623,9 +627,9 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
             .child(glyph(MODE_GLYPHS[0], 28.0).text(move || super::icons::glyph(MODE_GLYPHS[tab.get().min(2)]).to_owned()).horizontal_alignment(HorizontalAlignment::Center).foreground(WHITE))
             .child(verb);
         let button = Button::el()
-            .width(112.0)
-            .height(112.0)
-            .corner_radius(56.0)
+            .width(120.0)
+            .height(120.0)
+            .corner_radius(60.0)
             .padding(0.0)
             .border_thickness(3.0)
             .border_brush(CAPTURE_RING)
@@ -646,19 +650,19 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
     // A fixed two-line slot keeps the capsule and button anchored across modes.
     let detail = TextBlock::el()
         .text(move || action.get().1)
-        .width(144.0)
-        .height(32.0)
+        .width(188.0)
+        .height(36.0)
         .max_lines(2)
         .text_trimming("CharacterEllipsis")
         .horizontal_alignment(HorizontalAlignment::Center)
         .text_alignment(TextAlignment::Center)
         .text_wrapping(TextWrapping::Wrap)
-        .font_size(12.0)
+        .font_size(12.5)
         .foreground(move || palette(dark).text);
     let mode_capsule = Border::el()
-        .width(168.0)
-        .height(if cfg!(target_os = "linux") { 66.0 } else { 52.0 })
-        .padding(3.0)
+        .width(198.0)
+        .height(if cfg!(target_os = "linux") { 68.0 } else { 58.0 })
+        .padding(4.0)
         .corner_radius(12.0)
         .horizontal_alignment(HorizontalAlignment::Center)
         .background(move || palette(dark).track)
@@ -668,11 +672,11 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
                 .children_iter(MODES.iter().enumerate().map(|(i, &(label_key, tip_key, sc))| mode_button(dark, tab, &subs, i, label_key, tip_key, sc))),
         );
     let mode_cluster = StackPanel::el()
-        .width(172.0)
+        .width(204.0)
         .horizontal_alignment(HorizontalAlignment::Center)
         .child(mode_capsule)
-        .child(capture_button.margin((0.0, 12.0, 0.0, 0.0)))
-        .child(detail.margin((0.0, 6.0, 0.0, 0.0)));
+        .child(capture_button.margin((0.0, 14.0, 0.0, 0.0)))
+        .child(detail.margin((0.0, 8.0, 0.0, 0.0)));
     let stop_interval = status_button(dark, &subs, "Stop", "Stop interval capture", "stop-interval");
     let cancel_schedule = status_button(dark, &subs, "Cancel", "Cancel daily scheduled capture", "cancel-schedule");
     let show_recording_controls = status_button(
@@ -694,15 +698,15 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
         .background(move || palette(dark).card)
         .border_brush(move || palette(dark).edge)
         .border_thickness(1.0)
-        .corner_radius(8.0)
+        .corner_radius(10.0)
         .child(
             Grid::el()
-                .column_definitions("*,176")
+                .column_definitions("*,224")
                 .child(
                     StackPanel::el()
-                        .spacing(8.0)
-                        .margin((14.0, 14.0, 0.0, 0.0))
-                        .child(StackPanel::el().spacing(8.0).node_ref(fields))
+                        .spacing(12.0)
+                        .margin((22.0, 20.0, 16.0, 18.0))
+                        .child(StackPanel::el().spacing(12.0).node_ref(fields))
                         .child(
                             StackPanel::el()
                                 .spacing(2.0)
@@ -765,7 +769,7 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
         );
 
     let editor = on_click(
-        flat(dark).grid_column(2).vertical_alignment(VerticalAlignment::Center).automation_properties_name(crate::i18n::text("topbar.editor")).content(
+        flat(dark).vertical_alignment(VerticalAlignment::Center).automation_properties_name(crate::i18n::text("topbar.editor")).content(
             StackPanel::el()
                 .orientation(Orientation::Horizontal)
                 .spacing(8.0)
@@ -774,6 +778,25 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
         ),
         &subs,
         |_| run("editor".into()),
+    );
+    let theme_button = on_click(
+        flat(dark)
+            .vertical_alignment(VerticalAlignment::Center)
+            .automation_properties_name(crate::i18n::text("capture.theme.button"))
+            .tool_tip_tip(crate::i18n::text("capture.theme.tip"))
+            .content(
+                StackPanel::el()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(6.0)
+                    .child(glyph("\u{E790}", 14.0).foreground(move || palette(dark).muted))
+                    .child(TextBlock::el().text(crate::i18n::text("capture.theme.button")).vertical_alignment(VerticalAlignment::Center)),
+            ),
+        &subs,
+        |button: &Button| {
+            if let Err(error) = show_theme_menu(button) {
+                eprintln!("Capture window theme menu: {error:?}");
+            }
+        },
     );
     let presets = on_click(
         flat(dark).automation_properties_name(crate::i18n::text("capture.menu.presets")).tool_tip_tip(crate::i18n::text("capture.menu.presets")).content(
@@ -788,8 +811,8 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
     );
     let new_preset = on_click(
         flat(dark)
-            .automation_properties_name("New preset from these settings")
-            .tool_tip_tip("New preset from these settings")
+            .automation_properties_name(crate::i18n::text("capture.menu.new_preset"))
+            .tool_tip_tip(crate::i18n::text("capture.menu.new_preset"))
             .content(StackPanel::el().orientation(Orientation::Horizontal).spacing(4.0).child(glyph("\u{E710}", 14.0)).child(glyph("\u{E70D}", 9.0))),
         &subs,
         |button: &Button| request("menu", "new-preset", button.upcast()),
@@ -852,10 +875,10 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
                         .background(move || if edit_last_hover.get() { palette(dark).track } else { parts::TRANSPARENT })
                         .on_pointer_entered(move |_| edit_last_hover.set(true))
                         .on_pointer_exited(move |_| edit_last_hover.set(false))
-                        .tool_tip_tip("Open this capture in the editor")
+                        .tool_tip_tip(crate::i18n::text("capture.menu.open_editor"))
                         .content(
                             TextBlock::el()
-                                .text("Edit")
+                                .text(crate::i18n::text("capture.menu.edit"))
                                 .font_size(12.0)
                                 .font_weight(FontWeight::DemiBold)
                                 .foreground(move || palette(dark).accent_text),
@@ -867,10 +890,18 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
     let bottom_bar = Grid::el()
         .grid_row(2)
         .column_definitions("Auto,*,Auto")
-        .margin((8.0, 0.0, 8.0, 0.0))
+        .margin((12.0, 0.0, 12.0, 0.0))
         .child(StackPanel::el().orientation(Orientation::Horizontal).spacing(2.0).vertical_alignment(VerticalAlignment::Center).child(presets).child(new_preset))
         .child(confirmation_pill)
-        .child(editor);
+        .child(
+            StackPanel::el()
+                .grid_column(2)
+                .orientation(Orientation::Horizontal)
+                .spacing(6.0)
+                .vertical_alignment(VerticalAlignment::Center)
+                .child(theme_button)
+                .child(editor),
+        );
 
     let theme_scope = scope.clone();
     let closing_scope = scope.clone();
@@ -900,7 +931,7 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
                 .set_extend_client_area_to_decorations_hint(false)
                 .and_then(|_| window.set_window_decorations(WindowDecorations::Full))
                 .and_then(|_| window.set_title(TITLE))
-                .and_then(|_| window.set_height(350.0));
+                .and_then(|_| window.set_height(406.0));
             if let Err(error) = fallback {
                 eprintln!("Capture window native title bar: {error:?}");
             }
@@ -908,8 +939,8 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
     });
     let window = window
         .icon(super::icon_file())
-        .width(if cfg!(target_os = "linux") { 660.0 } else { 560.0 })
-        .height(if cfg!(target_os = "linux") { 400.0 } else { 320.0 })
+        .width(if cfg!(target_os = "linux") { 660.0 } else { 648.0 })
+        .height(if cfg!(target_os = "linux") { 400.0 } else { 376.0 })
         .can_resize(false)
         .can_maximize(false);
     #[cfg(windows)]
@@ -947,9 +978,9 @@ pub fn build(scope: &AppScope, binding: &CaptureBinding) -> Result<Window> {
         })
         .content(
             Grid::el()
-                .row_definitions(if cfg!(target_os = "macos") { "Auto,*,44" } else { "40,*,44" })
+                .row_definitions(if cfg!(target_os = "macos") { "Auto,*,50" } else { "40,*,50" })
                 .child(title_bar)
-                .child(Grid::el().grid_row(1).margin((8.0, 0.0, 8.0, 0.0)).child(card))
+                .child(Grid::el().grid_row(1).margin((12.0, 4.0, 12.0, 4.0)).child(card))
                 .child(bottom_bar),
         )
         .node_ref(window_ref)
@@ -1104,10 +1135,8 @@ fn caption_button(scope: &AppScope, dark: Signal<bool>, visible: Signal<bool>, s
                 parts::TRANSPARENT
             } else if close {
                 parts::rgb(0xC42B1C)
-            } else if dark.get() {
-                parts::rgb(dark_blue::HOVER)
             } else {
-                parts::rgb(0xE2E2E2)
+                palette(dark).track
             }
         }))
         .child(
@@ -1195,26 +1224,26 @@ fn apply_view(json: &str) -> Result<()> {
 fn toggle_row(dark: Signal<bool>, rows: &RowControls, toggles: &[Toggle]) -> El<Grid> {
     let chips = StackPanel::el()
         .orientation(Orientation::Horizontal)
-        .spacing(6.0)
+        .spacing(8.0)
         .children_iter(toggles.iter().map(|toggle| toggle_chip(dark, rows, toggle)));
     Grid::el()
         .column_definitions("*,Auto")
-        .height(34.0)
-        .margin((64.0, 2.0, 0.0, 0.0))
+        .height(38.0)
+        .margin((96.0, 6.0, 0.0, 0.0))
         .child(chips)
         .child(rows.register(
             "more".into(),
             on_click(
                 flat(dark)
                     .grid_column(1)
-                    .width(34.0)
-                    .height(32.0)
+                    .width(38.0)
+                    .height(36.0)
                     .padding(0.0)
                     .font_size(20.0)
                     .horizontal_content_alignment(HorizontalAlignment::Center)
                     .vertical_content_alignment(VerticalAlignment::Center)
-                    .automation_properties_name("More options")
-                    .tool_tip_tip("More options: preview, timing, Screen Draw and recording settings")
+                    .automation_properties_name(crate::i18n::text("capture.more_options"))
+                    .tool_tip_tip(crate::i18n::text("capture.more_options.tip"))
                     .content("\u{22EF}"),
                 &rows.subs,
                 move |button: &Button| request("menu", "more", button.upcast()),
@@ -1237,10 +1266,10 @@ fn toggle_chip(dark: Signal<bool>, rows: &RowControls, toggle: &Toggle) -> El<Bu
     let state = if on { "on" } else { "off" };
     let name = format!("{}: {state}", toggle.label);
     let button = Button::el()
-        .width(34.0)
-        .height(32.0)
+        .width(38.0)
+        .height(36.0)
         .padding(0.0)
-        .corner_radius(6.0)
+        .corner_radius(8.0)
         .enabled(toggle.enabled)
         .opacity(if toggle.enabled { 1.0 } else { 0.45 })
         .horizontal_content_alignment(HorizontalAlignment::Center)
@@ -1250,7 +1279,7 @@ fn toggle_chip(dark: Signal<bool>, rows: &RowControls, toggle: &Toggle) -> El<Bu
         .border_thickness(1.0)
         .automation_properties_name(name.clone())
         .tool_tip_tip(name)
-        .content(glyph(icon, 16.0).foreground(move || if on { WHITE } else { palette(dark).text }));
+        .content(glyph(icon, 17.0).foreground(move || if on { palette(dark).accent_foreground } else { palette(dark).text }));
     let button = if id == "switch:preview" { button.name("capture-auto-editor") } else { button };
     rows.register(id.clone(), on_click(button, &rows.subs, move |_| run(format!("pick:{id}"))))
 }
@@ -1293,11 +1322,11 @@ fn mode_button(dark: Signal<bool>, tab: Signal<usize>, subs: &Subscriptions, i: 
                     )
                     .child(
                     StackPanel::el()
-                        .spacing(2.0)
+                        .spacing(3.0)
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center)
                         .child(
-                            glyph(MODE_GLYPHS[i], 17.0)
+                            glyph(MODE_GLYPHS[i], 18.0)
                                 .horizontal_alignment(HorizontalAlignment::Center)
                                 .foreground(move || if on() { selected_foreground() } else { palette(dark).muted }),
                         )
@@ -1305,9 +1334,9 @@ fn mode_button(dark: Signal<bool>, tab: Signal<usize>, subs: &Subscriptions, i: 
                             TextBlock::el()
                                 .text(crate::i18n::text(label_key))
                                 .horizontal_alignment(HorizontalAlignment::Center)
-                                .font_size(11.5)
+                                .font_size(12.0)
                                 .font_weight(move || if on() { FontWeight::DemiBold } else { FontWeight::Normal })
-                                .foreground(move || if on() { WHITE } else { palette(dark).muted }),
+                                .foreground(move || if on() { if dark.get() { palette(dark).text } else { palette(dark).accent_foreground } } else { palette(dark).muted }),
                         ),
                     ),
             ),
@@ -1322,25 +1351,25 @@ fn field_row(dark: Signal<bool>, rows: &RowControls, field: &FieldRow) -> El<Gri
     let drop = Button::el()
         .grid_column(1)
         .horizontal_alignment(HorizontalAlignment::Stretch)
-        .height(30.0)
+        .height(36.0)
         .background(move || palette(dark).card)
         .border_brush(move || palette(dark).frame)
         .border_thickness(1.0)
-        .corner_radius(4.0)
-        .padding((9.0, 0.0, 7.0, 0.0))
+        .corner_radius(7.0)
+        .padding((12.0, 0.0, 10.0, 0.0))
         .horizontal_content_alignment(HorizontalAlignment::Stretch)
         .vertical_content_alignment(VerticalAlignment::Center)
         .automation_properties_name(format!("{}: {}", field.label.trim_end_matches(':'), field.text))
         .tool_tip_tip(field.text.clone())
         .content(
             DockPanel::el()
-                .child(glyph("\u{E70D}", 10.0).dock_panel_dock(Dock::Right).margin((6.0, 0.0, 0.0, 0.0)))
-                .child(TextBlock::el().text(field.text.clone()).text_trimming("CharacterEllipsis").vertical_alignment(VerticalAlignment::Center).font_size(13.0)),
+                .child(glyph("\u{E70D}", 11.0).dock_panel_dock(Dock::Right).margin((8.0, 0.0, 0.0, 0.0)))
+                .child(TextBlock::el().text(field.text.clone()).text_trimming("CharacterEllipsis").vertical_alignment(VerticalAlignment::Center).font_size(13.5)),
         );
     let grid = Grid::el()
-        .column_definitions("86,*,34")
-        .height(30.0)
-        .child(TextBlock::el().text(field.label.clone()).vertical_alignment(VerticalAlignment::Center).font_size(13.5))
+        .column_definitions("96,*,38")
+        .height(36.0)
+        .child(TextBlock::el().text(field.label.clone()).vertical_alignment(VerticalAlignment::Center).font_size(13.5).font_weight(FontWeight::Medium))
         .child(rows.register(field.id.clone(), on_click(drop, &rows.subs, move |button: &Button| request("menu", &id, button.upcast()))));
     match field.gear.clone() {
         Some(panel) => grid.child(rows.register(
@@ -1348,11 +1377,15 @@ fn field_row(dark: Signal<bool>, rows: &RowControls, field: &FieldRow) -> El<Gri
             on_click(
                 flat(dark)
                     .grid_column(2)
-                    .padding((6.0, 4.0))
+                    .width(34.0)
+                    .height(34.0)
+                    .padding(0.0)
                     .horizontal_alignment(HorizontalAlignment::Right)
-                    .automation_properties_name("Region size and position")
-                    .tool_tip_tip("Region size and position")
-                    .content(glyph("\u{E713}", 14.0)),
+                    .horizontal_content_alignment(HorizontalAlignment::Center)
+                    .vertical_content_alignment(VerticalAlignment::Center)
+                    .automation_properties_name(crate::i18n::text("capture.region_options.tip"))
+                    .tool_tip_tip(crate::i18n::text("capture.region_options.tip"))
+                    .content(glyph("\u{E713}", 15.0)),
                 &rows.subs,
                 move |button: &Button| request("panel", &panel, button.upcast()),
             ),
@@ -1512,11 +1545,72 @@ fn show_menu(json: &str) -> Result<()> {
     with_ui(|ui| ui.open_menu = Some(flyout.clone()));
     #[cfg(windows)]
     if dark.get_untracked() {
+        let surface = super::theme_kit::surface_for(true);
         let presenter = flyout.popup()?.child()?.and_then(|child| child.cast::<TemplatedControl>())
             .ok_or_else(|| rustolonia::Error::Async { hresult: 0x80004005_u32 as i32, message: "Capture menu presenter is not a templated control".into() })?;
-        presenter.set_background(Brush::solid(parts::rgb(dark_blue::WINDOW)))?;
-        presenter.set_border_brush(Brush::solid(parts::rgb(dark_blue::INPUT_BORDER)))?;
-        presenter.set_foreground(Brush::solid(WHITE))?;
+        presenter.set_background(Brush::solid(Color::from(surface.window)))?;
+        presenter.set_border_brush(Brush::solid(Color::from(surface.input_border)))?;
+        presenter.set_foreground(Brush::solid(Color::from(surface.text)))?;
+    }
+    Ok(())
+}
+
+fn show_theme_menu(anchor: &Button) -> Result<()> {
+    let Some((previous, popup, dark)) = with_ui(|ui| (ui.open_menu.take(), ui.popup.clone(), ui.dark)) else { return Ok(()) };
+    if let Some(previous) = previous {
+        previous.hide()?;
+    }
+    popup.clear();
+    let flyout = {
+        let control = MenuFlyout::new()?;
+        control.set_placement(PlacementMode::BottomEdgeAlignedRight)?;
+        control
+    };
+    let id = flyout.object_id()?;
+    popup.keep(flyout.subscribe_closed(move |_| {
+        with_ui(|ui| {
+            match ui.open_menu.as_ref().map(MenuFlyout::object_id).transpose() {
+                Ok(Some(current)) if current == id => {
+                    ui.menu_revision = ui.menu_revision.wrapping_add(1);
+                    ui.open_menu = None;
+                    ui.active_menu.set(None);
+                }
+                Err(error) => eprintln!("Capture theme menu dismissal: {error:?}"),
+                _ => {}
+            }
+        });
+    })?);
+    let current = crate::app::with(|app| app.settings.theme.clone())
+        .flatten()
+        .unwrap_or_else(|| crate::settings::DEFAULT_THEME.to_owned());
+    let lang = jiffshot_i18n::language();
+    let items = flyout.items()?;
+    let dark_on = dark.get_untracked();
+    let surface = super::theme_kit::surface_for(true);
+    for name in ["Graphite", "Carbon", "Light", "Dark", "System"] {
+        let item = MenuItem::new()?;
+        item.set_header_text(jiffshot_i18n::theme_name(lang, name))?;
+        item.set_toggle_type(MenuItemToggleType::CheckBox)?;
+        item.set_checked(current == name)?;
+        #[cfg(windows)]
+        if dark_on {
+            item.set_background(Brush::solid(Color::from(surface.window)))?;
+            item.set_foreground(Brush::solid(Color::from(surface.text)))?;
+        }
+        popup.keep(item.subscribe_click(move |_| {
+            crate::app::post(move |app| app.run(&format!("theme:{name}")));
+        })?);
+        items.add(item)?;
+    }
+    flyout.show_at_with_control(anchor)?;
+    with_ui(|ui| ui.open_menu = Some(flyout.clone()));
+    #[cfg(windows)]
+    if dark_on {
+        if let Some(presenter) = flyout.popup()?.child()?.and_then(|child| child.cast::<TemplatedControl>()) {
+            presenter.set_background(Brush::solid(Color::from(surface.window)))?;
+            presenter.set_border_brush(Brush::solid(Color::from(surface.input_border)))?;
+            presenter.set_foreground(Brush::solid(Color::from(surface.text)))?;
+        }
     }
     Ok(())
 }
@@ -1526,7 +1620,8 @@ fn menu_entry(entry: &MenuEntry, subs: &Subscriptions, _dark: Signal<bool>) -> R
         let separator = Separator::new()?;
         #[cfg(windows)]
         if _dark.get_untracked() {
-            separator.set_background(Brush::solid(parts::rgb(dark_blue::INPUT_BORDER)))?;
+            let surface = super::theme_kit::surface_for(true);
+            separator.set_background(Brush::solid(Color::from(surface.input_border)))?;
         }
         return Ok(separator.upcast());
     }
@@ -1542,8 +1637,9 @@ fn menu_entry(entry: &MenuEntry, subs: &Subscriptions, _dark: Signal<bool>) -> R
     };
     #[cfg(windows)]
     if _dark.get_untracked() {
-        item.set_background(Brush::solid(parts::rgb(dark_blue::WINDOW)))?;
-        item.set_foreground(Brush::solid(WHITE))?;
+        let surface = super::theme_kit::surface_for(true);
+        item.set_background(Brush::solid(Color::from(surface.window)))?;
+        item.set_foreground(Brush::solid(Color::from(surface.text)))?;
     }
     match keys {
         // A shortcut or preset hotkey, as text: not every one parses as a gesture.
@@ -2005,7 +2101,7 @@ mod tests {
         for observed in observations {
             let theme = if observed.dark { "dark" } else { "light" };
             let label = observed.label;
-            let background = if label == "Close" { parts::rgb(0xC42B1C) } else if observed.dark { parts::rgb(dark_blue::HOVER) } else { parts::rgb(0xE2E2E2) };
+            let background = if label == "Close" { parts::rgb(0xC42B1C) } else if observed.dark { DARK.track } else { LIGHT.track };
             assert!(observed.pointer_over, "{theme} {label}: hover did not reach the button");
             assert_eq!(observed.text.as_deref(), Some(label), "{theme} {label}: accessible text changed");
             assert_eq!(observed.tooltip.as_deref(), Some(label), "{theme} {label}: tooltip changed");
